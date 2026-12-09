@@ -1,0 +1,76 @@
+# Candidate profile and pipeline settings.
+# `uv run jobhunter init` copies this to config/profile.yaml (git-ignored) and fills in the basics.
+
+candidate:
+  full_name: Alex Example
+  # email: not here. It is USER_EMAIL in .env, the one email the system uses.
+  phone: "+1 555 0100"
+  home_city: Springfield
+  years_experience: 5
+
+github:
+  user: your-github-user
+  include_forks: false
+  readme_chars: 900
+  # Private repo names that are ordinary words. They are skipped by the cover-note leak check
+  # so phrases like "market trends" are allowed. Every other private repo name is blocked.
+  leak_check_ignore: []
+
+# Supabase, only for DB_MODE=remote (no secrets here; the password is SUPABASE_DB_PASSWORD in .env).
+database:
+  pooler_url: null   # e.g. postgresql://postgres.<project-ref>@aws-0-<region>.pooler.supabase.com:5432/postgres
+
+# CV variant -> PDF (relative to the project root). Applications always upload one of these files as-is.
+# One CV is enough. With several (e.g. devops: cvs/cv-devops.pdf), point role families at them in roles.yaml.
+cvs:
+  general: cvs/cv.pdf
+
+sources:
+  # Israel: techmap (github.com/mluggy/techmap) lists Israeli tech jobs and company boards daily.
+  # Elsewhere set enabled: false and list your own companies under `boards`.
+  techmap:
+    enabled: true
+    categories: [devops, qa, software, data-science, security, hardware]
+  ats_boards: true          # also read the Comeet / Greenhouse / Lever boards of techmap companies
+  # Companies to watch, in any country. The id is the company's slug in its job-board URL:
+  #   boards.greenhouse.io/<greenhouse>   jobs.lever.co/<lever>   comeet.com/jobs/<comeet>/...
+  boards: []
+  #  - {name: Acme, greenhouse: acme}
+  #  - {name: Example Co, lever: exampleco}
+  http_workers: 6
+  user_agent: "couchpilot/0.1 (personal job search)"
+
+limits:
+  linkedin_page_views_per_run: 40
+  linkedin_wait_seconds: [8, 20]
+  score_batch_per_run: 40
+  apply_per_run: 15
+  max_apps_per_company_30d: 2
+  dedup_days: 30
+  close_after_unseen_days: 3
+
+scoring:
+  digest_min: 60
+  strong_min: 80
+  # Your own rules for Claude's 0-100 fit score, read by /job:scan: location, seniority, deal-breakers.
+  preferences:
+    - Remote, or hybrid near my home city, scores well. Onsite five days a week far from home scores lower.
+    - Fully remote jobs open to my country are fine. Jobs that require a work permit or residency I don't have do not fit.
+
+# Jobs scoring at or above min_fit are approved and submitted by `/job:scan now --apply` without waiting for you.
+# Off by default: turn it on only after a few runs where you approved jobs by hand and agreed with the scores.
+# LinkedIn Easy Apply jobs are never auto-approved. Everything below min_fit waits in the digest.
+auto_apply:
+  enabled: false
+  min_fit: 85
+  max_per_day: 10
+
+location:
+  country: Israel            # jobs whose location names your country (or one of its cities) are kept
+  country_codes: [IL]        # ISO codes that some boards report (Comeet, Lever)
+  preset: israel             # built-in city list; only `israel` exists. Use null elsewhere and fill local_patterns
+  local_patterns: []         # regexes for cities in your country, e.g. ['berlin', 'munich', 'hamburg']
+  preferred_places: []       # places that get a small pre-rank bonus, e.g. [Haifa, Yokneam]
+  # Remote jobs abroad are kept when their location names one of these regions: worldwide, usa, europe ([] = none).
+  remote_regions: [worldwide]
+  linkedin_geo_urn: null     # LinkedIn geoUrn for /message-recruiters; the israel preset uses 101620260

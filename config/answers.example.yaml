@@ -1,0 +1,58 @@
+# Answers used to fill application forms. `uv run jobhunter init` copies this to config/answers.yaml (git-ignored).
+# RULE: null means unknown. If a required form question has no answer here, /job-apply marks the job
+# needs_input and moves on. It never guesses. Add the answer here and the next run retries the job.
+
+identity:
+  first_name: Alex
+  last_name: Example
+  full_name: Alex Example
+  # email: not here. It is USER_EMAIL in .env, the one email the system uses (`uv run jobhunter answers` fills it in).
+  phone: "+1 555 0100"              # international format
+  phone_local: null                 # the same number in local format, for forms that want it
+  city: Springfield
+  country: null
+  gender: null                      # only if a form requires it; null = choose "prefer not to say" when offered
+
+links:
+  linkedin: null                    # e.g. https://www.linkedin.com/in/...
+  github: null                      # e.g. https://github.com/your-github-user
+  portfolio: null
+
+work:
+  years_experience_total: null
+  current_title: null
+  current_employer: null
+  currently_employed: null
+  notice_period: null               # e.g. "30 days" / "immediate"
+  earliest_start_date: null
+  expected_salary: null             # a number with currency and period, or "prefer not to say"
+  open_to_hybrid: null
+  open_to_onsite: null
+  open_to_remote: null
+  willing_to_relocate: null
+
+eligibility:
+  authorized_to_work_in_country: null   # in the country you are job hunting in
+  requires_visa_sponsorship: null
+  military_service: null
+  security_clearance: null          # current clearance level, if any
+  open_to_security_clearance_roles: null
+
+languages:                          # each language you speak, with a level (e.g. native / fluent / basic)
+  English: null
+
+education: []                       # e.g. - "Example University, B.Sc. Computer Science, 2018"
+
+consent:
+  privacy_policy: true              # required to submit any application
+  talent_pool: true
+  marketing_emails: false
+  sms: false
+
+defaults:
+  how_did_you_hear_linkedin: LinkedIn
+  how_did_you_hear_other: Company website
+  voluntary_self_identification: Prefer not to say   # EEO-style optional questions
+
+# Free-form answers to questions forms ask often. Add more as they come up (key = short question).
+custom: {}

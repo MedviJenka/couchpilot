@@ -1,0 +1,32 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Don't paste personal data**: no CVs, names, phone numbers, emails, `.env`, `config/answers.yaml` or job
+        application screenshots with your details. Replace them with placeholders.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The command you ran (`uv run jobhunter ...` or `/job:scan ...`) and its output.
+      render: text
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `uv run jobhunter doctor`
+      description: Remove your email from the USER_EMAIL line.
+      render: text
+  - type: input
+    id: env
+    attributes:
+      label: OS, Python and Claude Code versions
+      placeholder: "Windows 11, Python 3.13, Claude Code 2.x"

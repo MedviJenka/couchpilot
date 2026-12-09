@@ -1,0 +1,132 @@
+# Couchpilot web
+
+A live cockpit for the jobhunter pipeline: React + Vite + TypeScript, Tailwind v4, Motion, Recharts and d3-force.
+It shows whichever store the CLI uses, chosen by `DB_MODE` in the repo's `.env`:
+
+- **Remote** (`DB_MODE=remote`, default): the browser reads the Supabase project directly, signed in as `USER_EMAIL`,
+  and stays in sync over Supabase Realtime.
+- **Local** (`DB_MODE=local`): `uv run jobhunter serve` serves this page plus a small JSON API over the SQLite file
+  on 127.0.0.1; the page polls it for new pipeline events every few seconds.
+
+`USER_EMAIL` is the cockpit's one owner. A Claude copilot runs on the viewer's own API key (bring your own key).
+
+| View | What it does |
+|---|---|
+| **Cockpit** | KPIs, funnel, per-day pulse (small multiples), fit histogram with your thresholds, role families, 18-week activity heatmap, live event feed, top companies with the 2-per-30-days cap, apply outcomes |
+| **Triage** | Swipe deck for scored matches: drag right or press → to approve, left or ← to skip, ↑ for details, Z to undo. A list mode as well |
+| **Jobs** | Every posting: search, state and family filters, sorting, paging. Filters live in the URL |
+| **Applications** | Sent CVs by day, the "needs you" board (missing answers, manual applies, Easy Apply, failures), company caps, the approved queue |
+| **Constellation** | A force-directed graph: companies orbit the role-family hubs they hire for. Size = matches, brightness = best fit, green ring = CV sent |
+| **Copilot** | Streaming chat with Claude over read-only tools (`search_jobs`, `get_job`, `pipeline_stats`, `company_overview`, `recent_activity`) |
+| **Job drawer** | Any job via `?job=<id>`: score, gaps, cover note, posting text, timeline, approve / skip / restore, and Claude analyses (interview prep, second opinion, questions to ask) |
+
+When nothing is configured the app runs on a fictional **demo** dataset, so it can be explored right away.
+
+## Configuration
+
+There is no separate client config: the page reads `/couchpilot.json` at start, built from the **repo's `.env`**
+(the same file the CLI reads). Only public values are picked, by name:
+
+| `.env` | Used for |
+|---|---|
+| `DB_MODE` | `remote` (Supabase) or `local` (`jobhunter serve`) |
+| `USER_EMAIL` | the owner: pre-filled, read-only sign-in email; shown in the sidebar |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | remote mode only. A secret / service_role key is refused |
+| `COUCHPILOT_PORT` | port of `jobhunter serve` and Docker (default 8888) |
+
+The secret key and the database password never reach the page. Who serves `/couchpilot.json`: `jobhunter serve`
+(live from `.env`), the Vite dev server (live from `../.env`), or a file written into `dist/` at build time (Docker).
+
+## Run it
+
+```bash
+cd client && npm ci && npm run build     # once, and after pulling client changes
+cd .. && uv run jobhunter serve          # http://localhost:8888, either mode
+```
+
+Docker, remote mode only (no database container: Supabase is remote; with `DB_MODE=local` the build stops and
+points you to `jobhunter serve`):
+
+```bash
+docker compose up --build -d             # http://localhost:8888  (COUCHPILOT_PORT to change)
+```
+
+The image is a static build served by unprivileged nginx (read-only root filesystem, all capabilities dropped,
+security headers and a strict CSP, `/healthz` for the health check). `jobhunter serve` sends the same headers.
+
+Development: `npm run dev` (http://localhost:5173). In local mode run `uv run jobhunter serve` next to it; Vite
+proxies `/api` to it.
+
+## One-time Supabase setup (remote mode)
+
+The job tables are closed to the publishable key. The dashboard migration opens them, read-only, to **one owner**:
+
+1. `supabase db push --remote` applies `supabase/migrations/20261208000000_couchpilot_dashboard.sql`. It adds:
+   - `couchpilot.owner`, a single row holding the owner's email (not exposed over the API, never in git);
+   - `SELECT` on `jobs`, `scores`, `applications`, `events` for the signed-in owner only (RLS);
+   - `public.couchpilot_decide(job_id, 'approve'|'reject'|'restore')`, the only write path. It follows the
+     `jobhunter approve` rules (scored first, at most 2 per company in 30 days, never a role whose CV was sent)
+     and can never mark anything applied;
+   - Realtime on `public.events`, the pipeline's change log.
+2. `uv run jobhunter db set-owner` makes `USER_EMAIL` from `.env` the owner (run it again after changing
+   `USER_EMAIL`; the previous address loses access). `uv run jobhunter db status` shows the current owner.
+3. Auth → URL Configuration: add `http://localhost:5173` and/or `http://localhost:8888` (and any deployed URL) to
+   the redirect URLs, so magic links and Google sign-in come back to the app.
+4. *(Optional) Sign in with Google.* In the [Google Auth Platform console](https://console.cloud.google.com/auth/clients/create)
+   create an OAuth client of type **Web application**:
+   - Authorized JavaScript origins: the same app URLs as step 3 (`http://localhost:5173`, `http://localhost:8888`, ...);
+   - Authorized redirect URI: the callback shown on Supabase → Authentication → Providers → Google
+     (`https://<project-ref>.supabase.co/auth/v1/callback`);
+   - Data Access (Scopes): `openid`, `userinfo.email`, `userinfo.profile`. Nothing more.
+
+   Paste the Client ID and Client Secret into that Google provider page and enable it. The secret lives only in
+   Supabase, never in this app or its `.env`. The Google account must be `USER_EMAIL` (the button pre-selects it).
+
+Sign in as `USER_EMAIL` (Google, magic link or the 6-digit code). Other accounts and the anon key still see zero rows.
+Undo everything with `supabase/sql/couchpilot_rollback.sql`.
+
+## Sync model
+
+- First load reads every job (without descriptions), score, application and the latest 1,500 events.
+- New rows in `events` (the pipeline's change log) arrive by Supabase Realtime (remote) or by asking
+  `jobhunter serve` for events after the last id every 4 s (local). Each event names a job; the app re-reads just
+  those jobs, batched. A `discover` event triggers a full reload. (`jobs` itself is not published to Realtime:
+  discovery touches thousands of rows.)
+- Remote: a 5-minute poll and a reload on tab focus back that up. Posting text is fetched on demand.
+
+## Local server (`jobhunter serve`, DB_MODE=local)
+
+`jobhunter/server.py`, Python standard library only. `GET /api/dataset`, `/api/jobs?ids=`, `/api/jobs/<id>/description`,
+`/api/events?after=`, and `POST /api/jobs/<id>/decision` with the same rules as `couchpilot_decide`
+(`jobhunter/decisions.py`, shared with `jobhunter approve`). It listens on 127.0.0.1 only, refuses requests whose
+`Host` is not a loopback name (DNS rebinding), and accepts writes only as JSON from a loopback origin, so another
+website cannot post decisions through your browser. It refuses to start on a local file that was never copied from
+Supabase (`uv run jobhunter db pull --replace`).
+
+## Claude (bring your own key)
+
+- Settings → paste a key → **Test & save** (a free `models.retrieve` call). The key stays in this tab
+  (sessionStorage) unless you turn on "Remember on this device" (localStorage).
+- Requests go straight from the browser to `api.anthropic.com` (`dangerouslyAllowBrowser`), billed to the key's
+  account; it never passes through `jobhunter serve`. The CSP allows only this site, Supabase and the Claude API.
+- Default model Claude Opus 5.5 (Sonnet 5.5 and Haiku 5.5 selectable), adaptive thinking, effort low/medium/high.
+  Opus and Sonnet requests opt into the server-side refusal fallback (`fallbacks: "default"`).
+- Claude's tools are read-only and run in the page over the loaded data. Posting text is wrapped as untrusted
+  data. The system prompt forbids inventing facts about you, so outbound text stays within guardrail 6.
+
+## Layout
+
+```
+src/
+  data/store.tsx        mode, auth gate, loading, live sync (Realtime or polling), optimistic decisions
+  lib/runtime.ts        /couchpilot.json: DB_MODE, USER_EMAIL, public Supabase values
+  lib/supabase.ts       remote: client, paged reads, couchpilot_decide / couchpilot_whoami RPCs
+  lib/local.ts          local: the jobhunter serve API
+  lib/claude.ts         SDK client, tools, streaming tool loop, job analyses (lazy-loaded)
+  lib/analytics.ts      funnel, series, histogram, families, companies, caps, heatmap, KPIs
+  lib/demo.ts           deterministic fictional dataset
+  components/           shell, charts, job drawer, command palette (/), UI kit
+  pages/                Cockpit, Triage, Jobs, Applications, Constellation, Copilot, Settings, Gate
+```
+
+`npm run typecheck` and `npm run build` must pass.

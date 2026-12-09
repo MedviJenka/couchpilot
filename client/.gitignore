@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.tsbuildinfo
+# The page is configured by the repo-root .env (via /couchpilot.json); no client env files are used or committed.
+.env
+.env.*

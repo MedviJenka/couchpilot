@@ -1,0 +1,15 @@
+# Test fixture: fictional companies the pipeline must never apply to.
+companies:
+  - name: Initech
+    aliases: [Initech, Ini Tech, Initech Ltd]
+    local_aliases: [איניטק, איני טק]
+    domains: [initech.com]
+  - name: Globex
+    aliases: [Globex, Globex Tech, Globex Technologies]
+    hebrew_aliases: [גלובקס]
+    domains: []
+
+agency_patterns:
+  - 'gotfriends|גוטפרנדס'
+  - 'ethosia|אתוסיה'
+  - 'experis|manpower|adecco|hunter|recruit|staffing|השמה|גיוס'

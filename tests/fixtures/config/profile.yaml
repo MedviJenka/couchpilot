@@ -1,0 +1,52 @@
+# Test fixture: a fictional candidate (same shape as config/profile.example.yaml).
+candidate:
+  full_name: Alex Example
+  phone: "+1 555 0100"
+  home_city: Springfield
+  years_experience: 5
+
+github:
+  user: example-user
+  include_forks: false
+  readme_chars: 900
+  leak_check_ignore: [trends, todo]
+
+cvs:
+  ai: cvs/cv-ai.pdf
+  fde: cvs/cv-fde.pdf
+  devops: cvs/cv-devops.pdf
+  sdet: cvs/cv-sdet.pdf
+  uav: cvs/cv-uav.pdf
+
+sources:
+  techmap:
+    enabled: true
+    categories: [devops, qa, software]
+  ats_boards: true
+  boards: []
+  http_workers: 2
+  user_agent: "couchpilot-tests"
+
+limits:
+  linkedin_page_views_per_run: 40
+  linkedin_wait_seconds: [8, 20]
+  score_batch_per_run: 40
+  apply_per_run: 15
+  max_apps_per_company_30d: 2
+  dedup_days: 30
+  close_after_unseen_days: 3
+
+scoring:
+  digest_min: 60
+  strong_min: 80
+
+auto_apply:
+  enabled: true
+  min_fit: 85
+  max_per_day: 10
+
+location:
+  country: Israel
+  preset: israel
+  preferred_places: [Springfield, Be'er Sheva]
+  remote_regions: [worldwide, usa, europe]

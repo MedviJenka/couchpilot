@@ -1,0 +1,15 @@
+# Companies the pipeline must never apply to (e.g. your current or former employers).
+# `uv run jobhunter init` copies this to config/exclusions.yaml (git-ignored). Claude Code may not edit that file.
+# Matching normalizes names (case, punctuation, suffixes like Ltd/Inc/Tech/Technologies) and then uses
+# exact match, prefix match (aliases of 5+ chars) or a fuzzy ratio of 90 or more.
+companies:
+  - name: Initech                  # an example; replace it with your own
+    aliases: [Initech, Ini Tech, Initech Ltd]
+    local_aliases: []              # the name in another script, e.g. Hebrew or Cyrillic
+    domains: [initech.com]         # web domains: a job whose apply link is on one of these is excluded
+
+# Recruiting/staffing agencies. If one of these posts a job whose description names an excluded company
+# ("for our client Initech"), that job is excluded too.
+agency_patterns:
+  - 'recruit|staffing|talent|hunter|experis|manpower|adecco|randstad|hays|robert half'
+  # Israel: - 'gotfriends|גוטפרנדס|ethosia|אתוסיה|nisha|נישה|sqlink|השמה|גיוס'

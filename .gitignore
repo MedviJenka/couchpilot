@@ -1,0 +1,37 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.stackdump
+
+# runtime state, caches, screenshots, digests, drafts, logs
+/data/
+
+# Playwright persistent browser profile (holds your LinkedIn session cookies)
+.browser-profile/
+# Playwright MCP config for this machine (absolute paths), written by `uv run jobhunter init`
+.mcp.json
+
+# Secrets and the one email (USER_EMAIL); see README.md
+.env
+.env.*
+
+# Your own config. `uv run jobhunter init` creates these from config/*.example.yaml
+config/profile.yaml
+config/answers.yaml
+config/roles.yaml
+config/exclusions.yaml
+config/personal-patterns.txt
+
+# Your CV PDFs (see `cvs:` in config/profile.yaml)
+cvs/*
+!cvs/README.md
+
+# Supabase CLI link state
+supabase/.temp/
+supabase.crt
+
+# dashboard build output and dependencies
+client/node_modules/
+client/dist/

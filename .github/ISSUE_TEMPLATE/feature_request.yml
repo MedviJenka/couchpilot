@@ -1,0 +1,20 @@
+name: Feature request
+description: A new source, country, dashboard view or workflow
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+  - type: checkboxes
+    id: guardrails
+    attributes:
+      label: Guardrails
+      options:
+        - label: This keeps every guardrail in CLAUDE.md (approved jobs only, caps, exclusions, no Easy Apply, no sending messages)
