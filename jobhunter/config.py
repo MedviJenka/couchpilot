@@ -174,7 +174,8 @@ def remote_db_url() -> str:
     if url := os.environ.get("SUPABASE_DB_URL"):
         return url
     password = os.environ.get("SUPABASE_DB_PASSWORD")
-    base = (settings().profile.get("database") or {}).get("pooler_url")
+    profile_file = CONFIG_DIR / "profile.yaml"  # only the pooler URL is needed; the rest of the config may be absent
+    base = ((load_yaml(profile_file) if profile_file.exists() else {}).get("database") or {}).get("pooler_url")
     pooler_file = ROOT / "supabase" / ".temp" / "pooler-url"  # written by `supabase link`
     if not base and pooler_file.exists():
         base = pooler_file.read_text(encoding="utf-8").strip()
