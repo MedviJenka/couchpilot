@@ -1,6 +1,7 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
+import { envMiddleware } from "./devtools/envfile.mjs";
 
 declare const atob: (data: string) => string; // a Node global; this config has no @types/node
 
@@ -80,6 +81,8 @@ function couchpilotConfig(viteMode: string): Plugin {
         res.setHeader("Cache-Control", "no-store");
         res.end(JSON.stringify(runtimeConfig(readEnv())));
       });
+      // The "Connect Supabase" form: writes SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY to the repo's .env (dev only).
+      server.middlewares.use("/couchpilot/env", envMiddleware(`${REPO_ROOT}/.env`));
     },
     generateBundle() {
       // For static hosting (Docker). `jobhunter serve` answers /couchpilot.json itself, from the live .env.

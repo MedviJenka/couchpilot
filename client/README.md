@@ -34,6 +34,11 @@ There is no separate client config: the page reads `/couchpilot.json` at start, 
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | remote mode only. A secret / service_role key is refused |
 | `COUCHPILOT_PORT` | port of `jobhunter serve` and Docker (default 8888) |
 
+You don't have to edit `.env` by hand for the two Supabase values: the sign-in screen and Settings have a **Connect
+Supabase** form (project URL + publishable key). It posts to `/couchpilot/env` on `jobhunter serve` or the Vite dev
+server, which validate the values, refuse secret / service_role keys, and update only `SUPABASE_URL` and
+`SUPABASE_PUBLISHABLE_KEY` in `.env` (other lines are kept). The Docker image is static and can't write `.env`.
+
 The secret key and the database password never reach the page. Who serves `/couchpilot.json`: `jobhunter serve`
 (live from `.env`), the Vite dev server (live from `../.env`), or a file written into `dist/` at build time (Docker).
 

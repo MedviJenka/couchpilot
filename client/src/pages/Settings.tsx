@@ -2,6 +2,7 @@ import { Database, Eye, EyeOff, KeyRound, LogOut, Monitor, Moon, Palette, Shield
 import { useState, type ReactNode } from "react";
 import { PageHeader } from "../components/Shell";
 import { SetupSteps } from "../components/SetupSteps";
+import { SupabaseConnect } from "../components/SupabaseConnect";
 import { Badge, Button, Card, Input, Segmented, Switch } from "../components/ui";
 import { useStore } from "../data/store";
 import { loadClaude, MODELS } from "../lib/models";
@@ -297,6 +298,12 @@ function DataSection() {
           </li>
         </ul>
       </details>
+      {mode === "remote" && (
+        <div className="rounded-xl border border-line p-3">
+          <p className="mb-3 text-[13px] font-medium text-ink">Supabase project</p>
+          <SupabaseConnect submitLabel="Save" />
+        </div>
+      )}
       {mode === "remote" && <SetupSteps />}
     </Section>
   );

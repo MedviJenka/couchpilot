@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { Ambient, Wordmark } from "../components/chrome";
 import { Button, Copy, Input } from "../components/ui";
 import { useStore } from "../data/store";
-import { SetupSteps } from "../components/SetupSteps";
+import { SupabaseConnect } from "../components/SupabaseConnect";
 
 /** Shown instead of the app while a live connection is not usable yet. */
 export default function Gate() {
@@ -242,23 +242,19 @@ function NeedsMigration() {
   return (
     <Shell
       icon={<DatabaseZap className="size-5" />}
-      title="One database step left"
-      body={
-        <>
-          You are signed in{email ? <> as <b className="text-ink-2">{email}</b></> : null}, but the remote database does not have the Couchpilot access rules yet.
-        </>
-      }
+      title="Connect your Supabase project"
+      body={<>Signed in{email ? <> as <b className="text-ink-2">{email}</b></> : null}. Check the project this cockpit reads.</>}
     >
-      <SetupSteps />
+      <SupabaseConnect />
+      <p className="text-[12px] leading-relaxed text-ink-3">
+        Right project and still here? It needs the Couchpilot tables once: run <code>supabase db push --remote</code>, then reload.
+      </p>
       <div className="flex items-center justify-between">
-        <Button variant="secondary" onClick={() => window.location.reload()}>
-          Check again
-        </Button>
+        <DemoLink />
         <Button variant="ghost" onClick={() => void signOut()}>
           Sign out
         </Button>
       </div>
-      <DemoLink />
     </Shell>
   );
 }
@@ -278,6 +274,7 @@ function ErrorState() {
   }
   return (
     <Shell icon={<ShieldAlert className="size-5" />} title="Could not reach Supabase" body={authError ?? "Unknown error."}>
+      <SupabaseConnect submitLabel="Save and retry" />
       <div className="flex gap-2">
         <Button variant="secondary" onClick={() => window.location.reload()}>
           Retry

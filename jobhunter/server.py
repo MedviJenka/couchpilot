@@ -9,6 +9,7 @@ DB_MODE=local adds a small JSON API over the local SQLite file:
   GET  /api/jobs/<id>/description    posting text
   GET  /api/events?after=<id>        events newer than <id> (the page polls this; there is no Realtime locally)
   POST /api/jobs/<id>/decision       {"decision": "approve" | "reject" | "restore"}, the rules in decisions.py
+  POST /couchpilot/env               {"supabaseUrl", "supabaseKey"}: writes those two keys to .env (envfile.py)
 
 DB_MODE=remote serves only the page: the browser reads Supabase itself, signed in as USER_EMAIL.
 
@@ -28,7 +29,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import db, decisions
+from . import db, decisions, envfile
 from .config import ROOT, ConfigError, DbMode, Settings, user_email
 
 log = logging.getLogger(__name__)
@@ -145,8 +146,12 @@ def _hostname(host_header: str) -> str:
 class CouchpilotServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port: int, *, mode: DbMode, db_path: Path | None, dist: Path, runtime: dict, settings: Settings):
+    def __init__(
+        self, port: int, *, mode: DbMode, db_path: Path | None, dist: Path, runtime: dict, settings: Settings,
+        env_path: Path = ROOT / ".env",
+    ):
         self.mode = mode
+        self.env_path = env_path
         self.db_path = db_path
         self.dist = dist.resolve()
         self.runtime = runtime
@@ -184,7 +189,11 @@ class Handler(BaseHTTPRequestHandler):
             if _hostname(self.headers.get("Host", "")) not in LOOPBACK:
                 raise ApiError(421, "Couchpilot only answers on 127.0.0.1 / localhost")
             url = urlsplit(self.path)
-            if url.path.startswith("/api/"):
+            if url.path == "/couchpilot/env":
+                if method != "POST":
+                    raise ApiError(405, "Method not allowed")
+                self._save_env()
+            elif url.path.startswith("/api/"):
                 if self.server.mode != "local":
                     raise ApiError(404, "No local API: DB_MODE=remote, the page reads Supabase")
                 self._api(method, url.path, parse_qs(url.query))
@@ -245,6 +254,17 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             conn.close()
         self._json(200, body)
+
+    def _save_env(self) -> None:
+        """The dashboard's "Connect Supabase" form: SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY into .env (envfile.py)."""
+        body = self._json_body()
+        try:
+            url, key = envfile.save_supabase(self.server.env_path, str(body.get("supabaseUrl", "")), str(body.get("supabaseKey", "")))
+        except envfile.EnvInputError as e:
+            raise ApiError(400, str(e)) from None
+        os.environ["SUPABASE_URL"], os.environ["SUPABASE_PUBLISHABLE_KEY"] = url, key
+        self.server.runtime = runtime_config(self.server.mode)
+        self._json(200, {"saved": True, "runtime": self.server.runtime})
 
     def _json_body(self) -> dict[str, Any]:
         """Writes come only from this dashboard: JSON content type (a cross-site form cannot send it without a CORS
