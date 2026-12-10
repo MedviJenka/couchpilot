@@ -499,7 +499,7 @@ def db_status() -> None:
     typer.echo(f"Last CV:    {last[:16] if last else 'none sent yet'}")
     if mode == "remote":
         if owner is False:
-            typer.echo("Dashboard:  migration not applied (supabase db push --remote)")
+            typer.echo("Dashboard:  tables not set up (uv run jobhunter db setup)")
         elif owner is None:
             typer.echo("Dashboard:  no owner yet; run `uv run jobhunter db set-owner`")
         else:
@@ -538,6 +538,49 @@ def db_pull(
         typer.echo("DB_MODE is remote, so the CLI keeps using Supabase. Set DB_MODE=local in .env to use this file.")
 
 
+@db_app.command("setup")
+def db_setup() -> None:
+    """One-time Supabase setup: create the tables, enable the app login and make USER_EMAIL the dashboard owner.
+
+    Asks once for the database admin (postgres) password and never saves it. Safe to run again.
+    """
+    import os
+
+    import psycopg
+
+    from . import dbsetup
+
+    try:
+        app_url, email = remote_db_url(), user_email()
+    except ConfigError as e:
+        _fail(str(e))
+    typer.echo("Supabase admin password: Supabase dashboard > Project Settings > Database (reset it there if unsure).")
+    typer.echo("It is used for this setup only and never saved.")
+    password = typer.prompt("postgres password", hide_input=True)
+
+    def connect(url: str):
+        return psycopg.connect(url, autocommit=True, prepare_threshold=None, connect_timeout=20)
+
+    def app_login_ok() -> bool:
+        try:
+            connect(app_url).close()
+            return True
+        except psycopg.OperationalError:
+            return False
+
+    try:
+        for line in dbsetup.run(connect, app_url, password, os.environ.get("SUPABASE_DB_PASSWORD"), email, app_login_ok):
+            typer.echo(line)
+    except psycopg.OperationalError as e:
+        last = str(e).strip().splitlines()[-1] if str(e).strip() else type(e).__name__
+        if "password authentication failed" in last:
+            _fail("Wrong postgres password. Copy it from Supabase > Project Settings > Database (or reset it) and retry.")
+        _fail(f"Could not reach Supabase: {last}")
+    except psycopg.Error as e:
+        _fail(f"Setup stopped, nothing after this step was changed: {str(e).strip().splitlines()[0]}")
+    typer.echo("Done. Open the dashboard and sign in as USER_EMAIL.")
+
+
 @db_app.command("set-owner")
 def db_set_owner() -> None:
     """Make USER_EMAIL the one account that can open the Couchpilot dashboard (remote mode)."""
@@ -550,7 +593,7 @@ def db_set_owner() -> None:
     conn = _connect_remote()
     try:
         if _dashboard_owner(conn) is False:
-            _fail("The dashboard migration is not in Supabase yet. Run `supabase db push --remote` first.")
+            _fail("The dashboard tables are not in Supabase yet. Run `uv run jobhunter db setup` (it also sets the owner).")
         with db.transaction(conn):
             previous = conn.execute("SELECT couchpilot.set_owner(?)", (email,)).fetchone()[0]
     finally:

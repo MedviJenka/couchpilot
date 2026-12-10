@@ -17,6 +17,11 @@ export function SupabaseConnect({ submitLabel = "Save and connect" }: { submitLa
   const save = async () => {
     setBusy(true);
     setErr(null);
+    // Unchanged values are already in effect (e.g. the Docker build baked them in): nothing to write, just reconnect.
+    if (url.trim() === (rt.supabaseUrl ?? "") && key.trim() === (rt.supabaseKey ?? "")) {
+      window.location.reload();
+      return;
+    }
     try {
       const r = await fetch("/couchpilot/env", {
         method: "POST",
@@ -24,7 +29,9 @@ export function SupabaseConnect({ submitLabel = "Save and connect" }: { submitLa
         body: JSON.stringify({ supabaseUrl: url.trim(), supabaseKey: key.trim() }),
       });
       if (r.status === 404 || r.status === 405) {
-        throw new Error("This server can't edit .env. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in .env by hand and rebuild.");
+        throw new Error(
+          "This build (Docker) reads .env only when it is built. Change SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY in .env, then run docker compose up --build -d.",
+        );
       }
       const body = (await r.json().catch(() => ({}))) as { error?: string };
       if (!r.ok) throw new Error(body.error ?? `Could not save (${r.status}).`);

@@ -144,10 +144,8 @@ is active.
 <details>
 <summary>Supabase setup (remote mode)</summary>
 
-1. Create a Supabase project and apply the schema: `supabase link`, then `supabase db push --remote`
-   (migrations in `supabase/migrations/`).
-2. Set a password for the limited `jobhunter_app` role (SQL editor: `ALTER ROLE jobhunter_app PASSWORD '...'`).
-3. In `.env`:
+1. Create a Supabase project.
+2. In `.env` (pick any new password for `SUPABASE_DB_PASSWORD`; setup gives it to the limited login):
 
    ```ini
    DB_MODE=remote
@@ -160,7 +158,9 @@ is active.
 
    and `database.pooler_url` in `config/profile.yaml` (Supabase → Connect → Session pooler), unless `supabase link`
    already wrote it.
-4. `uv run jobhunter db set-owner` makes `USER_EMAIL` the only account that can open the dashboard.
+3. `uv run jobhunter db setup`. It asks once for the database admin (`postgres`) password, which it never saves, and
+   then creates the tables (`supabase/migrations/`), enables the `jobhunter_app` login with the password from `.env`
+   and makes `USER_EMAIL` the only account that can open the dashboard. Safe to run again.
    Put the Supabase CA certificate in `config/supabase-ca.crt` to verify TLS (the repo ships Supabase's public root CA).
 
 Moving between stores keeps one list of sent CVs, so no company gets the same CV twice:

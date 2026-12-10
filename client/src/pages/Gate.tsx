@@ -242,13 +242,25 @@ function NeedsMigration() {
   return (
     <Shell
       icon={<DatabaseZap className="size-5" />}
-      title="Connect your Supabase project"
-      body={<>Signed in{email ? <> as <b className="text-ink-2">{email}</b></> : null}. Check the project this cockpit reads.</>}
+      title="Set up the Couchpilot tables"
+      body={
+        <>
+          Signed in{email ? <> as <b className="text-ink-2">{email}</b></> : null}. This Supabase project does not have the dashboard
+          tables yet. Run this once in the repo (it asks for the Supabase <code>postgres</code> password and never saves it), then
+          check again:
+        </>
+      }
     >
-      <SupabaseConnect />
-      <p className="text-[12px] leading-relaxed text-ink-3">
-        Right project and still here? It needs the Couchpilot tables once: run <code>supabase db push --remote</code>, then reload.
-      </p>
+      <Command text="uv run jobhunter db setup" />
+      <Button variant="secondary" onClick={() => window.location.reload()}>
+        Check again
+      </Button>
+      <details className="text-[12.5px] text-ink-3">
+        <summary className="cursor-pointer">Wrong project?</summary>
+        <div className="mt-3">
+          <SupabaseConnect />
+        </div>
+      </details>
       <div className="flex items-center justify-between">
         <DemoLink />
         <Button variant="ghost" onClick={() => void signOut()}>
