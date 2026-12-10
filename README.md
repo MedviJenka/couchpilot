@@ -154,13 +154,15 @@ is active.
    SUPABASE_URL=https://<project-ref>.supabase.co
    SUPABASE_PUBLISHABLE_KEY=sb_publishable_...   # public; the dashboard uses it
    SUPABASE_SECRET_KEY=...                       # only for migrate-to-supabase; never reaches the browser
+   SUPABASE_ACCESS_TOKEN=sbp_...                 # only for `db setup` (Account > Access Tokens); optional
    ```
 
    and `database.pooler_url` in `config/profile.yaml` (Supabase → Connect → Session pooler), unless `supabase link`
    already wrote it.
-3. `uv run jobhunter db setup`. It asks once for the database admin (`postgres`) password, which it never saves, and
-   then creates the tables (`supabase/migrations/`), enables the `jobhunter_app` login with the password from `.env`
-   and makes `USER_EMAIL` the only account that can open the dashboard. Safe to run again.
+3. `uv run jobhunter db setup`. It runs the admin SQL with `SUPABASE_ACCESS_TOKEN` (Supabase → Account → Access
+   Tokens), or without one asks once for the database admin (`postgres`) password, which it never saves. It creates the tables
+   (`supabase/migrations/`), enables the `jobhunter_app` login with the password from `.env` `USER_EMAIL`
+   the only account that can open the dashboard. Safe to run again.
    Put the Supabase CA certificate in `config/supabase-ca.crt` to verify TLS (the repo ships Supabase's public root CA).
 
 Moving between stores keeps one list of sent CVs, so no company gets the same CV twice:

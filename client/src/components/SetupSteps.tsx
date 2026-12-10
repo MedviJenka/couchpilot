@@ -16,8 +16,8 @@ export function SetupSteps() {
       <summary className="cursor-pointer font-medium text-ink">One-time database setup (remote mode)</summary>
       <ol className="mt-2 list-decimal space-y-2 pl-5 leading-relaxed">
         <li>
-          Create the tables and make <code>USER_EMAIL</code> from <code>.env</code> the owner, the only account that can open the cockpit. It asks once
-          for the database admin (<code>postgres</code>) password and never saves it:
+          Create the tables and make <code>USER_EMAIL</code> from <code>.env</code> the owner, the only account that can open the cockpit. It uses <code>SUPABASE_ACCESS_TOKEN</code> from
+          <code>.env</code> (Supabase → Account → Access Tokens):
           <Cmd text="uv run jobhunter db setup" />
         </li>
         <li>

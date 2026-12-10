@@ -246,7 +246,7 @@ function NeedsMigration() {
       body={
         <>
           Signed in{email ? <> as <b className="text-ink-2">{email}</b></> : null}. This Supabase project does not have the dashboard
-          tables yet. Run this once in the repo (it asks for the Supabase <code>postgres</code> password and never saves it), then
+          tables yet. Run this once in the repo (it uses <code>SUPABASE_ACCESS_TOKEN</code> from <code>.env</code>, from Supabase → Account → Access Tokens), then
           check again:
         </>
       }

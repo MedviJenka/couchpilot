@@ -66,7 +66,7 @@ proxies `/api` to it.
 
 The job tables are closed to the publishable key. The dashboard migration opens them, read-only, to **one owner**:
 
-1. `uv run jobhunter db setup` (asks once for the `postgres` password, never saved) applies the migrations, including
+1. `uv run jobhunter db setup` (with `SUPABASE_ACCESS_TOKEN` in `.env`, or the `postgres` password typed once) applies the migrations, including
    `supabase/migrations/20261208000000_couchpilot_dashboard.sql`, and does step 2 too. The dashboard migration adds:
    - `couchpilot.owner`, a single row holding the owner's email (not exposed over the API, never in git);
    - `SELECT` on `jobs`, `scores`, `applications`, `events` for the signed-in owner only (RLS);

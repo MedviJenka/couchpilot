@@ -29,8 +29,9 @@ checkout: their facts are in `data/profile.md` and `config/*.yaml`, never in thi
     list), so switching is `uv run jobhunter db pull --replace` (Supabase → local, old file kept as `.bak`).
   - `DB_MODE=remote`: **Supabase Postgres** (schema in `supabase/migrations/`), as `SUPABASE_DB_USER=jobhunter_app` +
     `SUPABASE_DB_PASSWORD` (a login limited to the four job tables plus `couchpilot.set_owner`); schema changes go
-    through `uv run jobhunter db setup` (asks for the postgres password once, never saved; also enables the app login
-    and sets the owner), never the app at run time. TLS is verified when `config/supabase-ca.crt` exists.
+    through `uv run jobhunter db setup` (`SUPABASE_ACCESS_TOKEN` in `.env`, else the postgres password typed once;
+    also enables the app login and sets the owner), never the app at run time. TLS is verified when
+    `config/supabase-ca.crt` exists.
     Switching from local is `uv run jobhunter migrate-to-supabase --overwrite` and then `DB_MODE=remote`.
   - Never switch stores in the middle of a run. `uv run jobhunter db status` shows the active store, its row counts,
     the last CV sent and `USER_EMAIL`.
