@@ -109,7 +109,7 @@ export function familyColor(key: string | null | undefined): string {
   return slot ? `var(--series-${slot})` : "var(--series-other)";
 }
 
-// ---- routes (jobhunter/digest.py `route`, jobhunter/urls.py `detect_ats`) -----------------------------------------
+// ---- routes (couchpilot/digest.py `route`, couchpilot/urls.py `detect_ats`) -----------------------------------------
 const ATS_PATTERNS: [string, RegExp][] = [
   ["linkedin", /(^|\.)linkedin\.com$/],
   ["comeet", /(^|\.)comeet\.(com|co)$/],

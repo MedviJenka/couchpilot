@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from jobhunter.config import ROOT
+from couchpilot.config import ROOT
 
 _ALLOWED_EMAIL_DOMAINS = ("example.com", "example.org", "example.net", ".test", ".example", ".invalid", "users.noreply.github.com")
 _EMAIL = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)*\.[a-z]{2,})\b", re.I)

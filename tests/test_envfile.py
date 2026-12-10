@@ -1,4 +1,4 @@
-"""The dashboard's "Connect Supabase" form: validation, .env editing, and the jobhunter serve endpoint."""
+"""The dashboard's "Connect Supabase" form: validation, .env editing, and the couchpilot serve endpoint."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from jobhunter import envfile, server
+from couchpilot import envfile, server
 from tests.test_server import call
 
 URL = "https://example-project.supabase.co"

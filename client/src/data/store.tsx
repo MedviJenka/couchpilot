@@ -15,7 +15,7 @@ import type { DataApi, Dataset, Decision, JobRow, JobState, PipelineEvent } from
  * One provider for "where does the data come from and is it fresh":
  *   demo  - built-in fictional dataset (nothing configured, or the viewer chose it)
  *   live  - DB_MODE=remote: the Supabase project, read as the owner (USER_EMAIL); kept fresh by Realtime on public.events
- *           DB_MODE=local:  `jobhunter serve` over the local SQLite file; kept fresh by polling its events
+ *           DB_MODE=local:  `couchpilot serve` over the local SQLite file; kept fresh by polling its events
  */
 export type Source = "demo" | "live";
 export type AuthStatus = "loading" | "unconfigured" | "signed_out" | "not_owner" | "no_owner" | "needs_migration" | "ready" | "error";
@@ -61,7 +61,7 @@ export function useStore(): StoreValue {
 
 const DECISION_TARGET: Record<Decision, JobState> = { approve: "approved", reject: "rejected", restore: "scored" };
 const POLL_MS = 5 * 60_000; // remote: backstop for Realtime
-const LOCAL_POLL_MS = 4_000; // local: new events from `jobhunter serve`
+const LOCAL_POLL_MS = 4_000; // local: new events from `couchpilot serve`
 
 function nowIso(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, "+00:00");
@@ -121,7 +121,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [sb, mode]);
 
-  // ---- ownership (remote): only USER_EMAIL, set with `jobhunter db set-owner`, may read --------------------------
+  // ---- ownership (remote): only USER_EMAIL, set with `couchpilot db set-owner`, may read --------------------------
   const userId = session?.user.id ?? null;
   useEffect(() => {
     if (!sb || !userId) return;
@@ -247,7 +247,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [sb, source, auth, enqueue]);
 
-  // Local: ask `jobhunter serve` for events newer than the last one seen.
+  // Local: ask `couchpilot serve` for events newer than the last one seen.
   useEffect(() => {
     if (mode !== "local" || source !== "live" || auth !== "ready") return;
     let alive = true;

@@ -1,4 +1,4 @@
-"""`jobhunter init` (first-time setup) and `jobhunter doctor` (is everything in place?).
+"""`couchpilot init` (first-time setup) and `couchpilot doctor` (is everything in place?).
 
 init only ever creates files that do not exist yet. It never reads, prints or rewrites an existing .env.
 """
@@ -181,7 +181,7 @@ def check_config_files(root: Path) -> list[Check]:
     for name in EXAMPLES:
         path = root / "config" / f"{name}.yaml"
         out.append(Check("ok", f"config/{name}.yaml") if path.exists()
-                   else Check("missing", f"config/{name}.yaml", "run `uv run jobhunter init`"))
+                   else Check("missing", f"config/{name}.yaml", "run `uv run couchpilot init`"))
     return out
 
 
@@ -244,9 +244,9 @@ def check_runtime(root: Path, s: Settings | None) -> list[Check]:
                 out.append(Check("missing", "database", f"{mode}: cannot connect ({last})"))
     data_dir = s.data_dir if s else root / "data"
     out.append(Check("ok", "data/profile.md") if (data_dir / "profile.md").exists()
-               else Check("missing", "data/profile.md", "run `uv run jobhunter profile build` after adding your CVs"))
+               else Check("missing", "data/profile.md", "run `uv run couchpilot profile build` after adding your CVs"))
     out.append(Check("ok", ".mcp.json") if (root / ".mcp.json").exists()
-               else Check("missing", ".mcp.json", "run `uv run jobhunter init` (writes the Playwright MCP config)"))
+               else Check("missing", ".mcp.json", "run `uv run couchpilot init` (writes the Playwright MCP config)"))
     return out
 
 

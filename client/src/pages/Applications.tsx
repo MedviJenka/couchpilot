@@ -187,7 +187,7 @@ function Stat({ icon, label, value, sub, warn }: { icon: React.ReactNode; label:
 
 function ManualCard({ r, onOpen }: { r: JobRow; onOpen: () => void }) {
   const href = safeHref(openUrl(r));
-  const cmd = `uv run jobhunter mark ${r.id} applied --force --note "applied by hand"`;
+  const cmd = `uv run couchpilot mark ${r.id} applied --force --note "applied by hand"`;
   return (
     <li className="rounded-xl border border-line bg-elev p-2.5">
       <button onClick={onOpen} className="block w-full text-left">

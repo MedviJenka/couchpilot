@@ -9,7 +9,13 @@ from typing import Any, Literal
 
 import yaml
 
-ROOT = Path(os.environ.get("JOBHUNTER_ROOT") or Path(__file__).resolve().parents[1])
+
+def _env(name: str) -> str:
+    """COUCHPILOT_<name>, or the pre-rename JOBHUNTER_<name> that older .env files may still set."""
+    return os.environ.get(f"COUCHPILOT_{name}") or os.environ.get(f"JOBHUNTER_{name}") or ""
+
+
+ROOT = Path(_env("ROOT") or Path(__file__).resolve().parents[1])
 CONFIG_DIR = ROOT / "config"
 DATA_DIR = ROOT / "data"
 
@@ -80,7 +86,7 @@ def load_settings(config_dir: Path = CONFIG_DIR, root: Path = ROOT) -> Settings:
     missing = [name for name in CONFIG_FILES[:3] if not (config_dir / name).exists()]
     if missing:
         raise ConfigError(
-            f"Missing {', '.join(f'config/{m}' for m in missing)}. Run `uv run jobhunter init` "
+            f"Missing {', '.join(f'config/{m}' for m in missing)}. Run `uv run couchpilot init` "
             "(or copy each config/*.example.yaml to the same name without .example and fill it in)."
         )
     return Settings(
@@ -97,8 +103,8 @@ def settings() -> Settings:
 
 
 def db_path() -> Path:
-    """The local SQLite file: JOBHUNTER_DB, default data/jobs.db."""
-    path = Path(os.environ.get("JOBHUNTER_DB") or DATA_DIR / "jobs.db")
+    """The local SQLite file: COUCHPILOT_DB, default data/jobs.db."""
+    path = Path(_env("DB") or DATA_DIR / "jobs.db")
     return path if path.is_absolute() else ROOT / path
 
 
@@ -112,7 +118,7 @@ DbMode = Literal["remote", "local"]
 def db_mode() -> DbMode:
     """The store chosen in .env: DB_MODE=remote (Supabase) or DB_MODE=local (SQLite file).
 
-    Without DB_MODE: local when JOBHUNTER_DB is set (throwaway test databases) or when .env has no Supabase
+    Without DB_MODE: local when COUCHPILOT_DB is set (throwaway test databases) or when .env has no Supabase
     credentials at all (a new install); otherwise remote. With credentials present the choice is never silent:
     a local file that was never copied from Supabase is refused (see db.py).
     """
@@ -123,7 +129,7 @@ def db_mode() -> DbMode:
         return "local"
     if raw:
         raise DatabaseNotConfigured(f"DB_MODE={raw!r} in .env: use DB_MODE=remote (Supabase) or DB_MODE=local (SQLite).")
-    if os.environ.get("JOBHUNTER_DB") or not supabase_configured():
+    if _env("DB") or not supabase_configured():
         return "local"
     return "remote"
 

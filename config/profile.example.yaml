@@ -1,5 +1,5 @@
 # Candidate profile and pipeline settings.
-# `uv run jobhunter init` copies this to config/profile.yaml (git-ignored) and fills in the basics.
+# `uv run couchpilot init` copies this to config/profile.yaml (git-ignored) and fills in the basics.
 
 candidate:
   full_name: Alex Example

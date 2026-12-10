@@ -146,7 +146,7 @@ export function supabaseApi(sb: SupabaseClient): DataApi {
 export interface WhoAmI {
   user_id: string | null;
   email: string | null;
-  /** Signed in as the owner (USER_EMAIL, set with `jobhunter db set-owner`). */
+  /** Signed in as the owner (USER_EMAIL, set with `couchpilot db set-owner`). */
   owner: boolean;
   /** Whether any owner is set yet. */
   owner_set: boolean;

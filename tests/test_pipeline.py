@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from jobhunter import db
-from jobhunter.filters import Filters
-from jobhunter.models import DescriptionIn, RawJob, State
-from jobhunter.pipeline import DiscoverReport, ingest_descriptions, upsert
-from jobhunter.scoring import leaked_names, write_scores
+from couchpilot import db
+from couchpilot.filters import Filters
+from couchpilot.models import DescriptionIn, RawJob, State
+from couchpilot.pipeline import DiscoverReport, ingest_descriptions, upsert
+from couchpilot.scoring import leaked_names, write_scores
 
 
 def _add(conn, settings, **kw):
@@ -73,7 +73,7 @@ def test_score_write_validation_and_leak_check(conn, settings, profile):
 
 
 def test_auto_approve_respects_threshold_easy_apply_and_caps(conn, settings, profile):
-    from jobhunter.scoring import auto_approve
+    from couchpilot.scoring import auto_approve
 
     for i, (company, fit, apply_type) in enumerate(
         [("Acme", 90, "external"), ("Acme", 88, "external"), ("Acme", 87, "external"),

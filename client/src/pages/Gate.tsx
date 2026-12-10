@@ -67,7 +67,7 @@ function Loading() {
     <Shell
       icon={<Lock className="size-5" />}
       title="Connecting…"
-      body={mode === "local" ? "Reading the local database through jobhunter serve." : "Checking your Supabase session."}
+      body={mode === "local" ? "Reading the local database through couchpilot serve." : "Checking your Supabase session."}
     />
   );
 }
@@ -196,7 +196,7 @@ function NotOwner() {
         </>
       }
     >
-      <Command text="uv run jobhunter db set-owner" />
+      <Command text="uv run couchpilot db set-owner" />
       <div className="flex items-center justify-between">
         <Button variant="secondary" onClick={() => window.location.reload()}>
           Check again
@@ -224,7 +224,7 @@ function NoOwner() {
         </>
       }
     >
-      <Command text="uv run jobhunter db set-owner" />
+      <Command text="uv run couchpilot db set-owner" />
       <div className="flex items-center justify-between">
         <Button variant="secondary" onClick={() => window.location.reload()}>
           Check again
@@ -251,7 +251,7 @@ function NeedsMigration() {
         </>
       }
     >
-      <Command text="uv run jobhunter db setup" />
+      <Command text="uv run couchpilot db setup" />
       <Button variant="secondary" onClick={() => window.location.reload()}>
         Check again
       </Button>
@@ -276,7 +276,7 @@ function ErrorState() {
   if (mode === "local") {
     return (
       <Shell icon={<ServerOff className="size-5" />} title="Local server not reachable" body={authError ?? "Unknown error."}>
-        <Command text="uv run jobhunter serve" />
+        <Command text="uv run couchpilot serve" />
         <Button variant="secondary" onClick={() => window.location.reload()}>
           Retry
         </Button>

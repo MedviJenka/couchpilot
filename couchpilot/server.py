@@ -1,4 +1,4 @@
-"""`jobhunter serve`: the Couchpilot dashboard on this machine, at http://127.0.0.1:<port>.
+"""`couchpilot serve`: the Couchpilot dashboard on this machine, at http://127.0.0.1:<port>.
 
 Serves the built dashboard (client/dist) and /couchpilot.json, the runtime config the page reads first
 ({mode, email} plus the public Supabase URL and publishable key in remote mode).
@@ -11,6 +11,10 @@ DB_MODE=local adds a small JSON API over the local SQLite file:
   POST /api/jobs/<id>/decision       {"decision": "approve" | "reject" | "restore"}, the rules in decisions.py
   POST /couchpilot/env               {"supabaseUrl", "supabaseKey"}: writes those two keys to .env (envfile.py)
 
+Either mode (both are files on this machine, so not in the static Docker image):
+  GET  /couchpilot/config            config/{profile,roles,exclusions,answers}.yaml: text, parsed values, version
+  POST /couchpilot/config            {"name", "version", "text" | "data"}: validated and written (configfile.py)
+
 DB_MODE=remote serves only the page: the browser reads Supabase itself, signed in as USER_EMAIL.
 
 It listens on 127.0.0.1 only. A request whose Host is not a loopback name is refused (DNS rebinding), and a write
@@ -20,6 +24,7 @@ needs a JSON body from a loopback origin, so another web site cannot post decisi
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -29,8 +34,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import db, decisions, envfile
-from .config import ROOT, ConfigError, DbMode, Settings, user_email
+from . import config, configfile, db, decisions, envfile
+from .config import CONFIG_DIR, ROOT, ConfigError, DbMode, Settings, load_settings, user_email
 
 log = logging.getLogger(__name__)
 
@@ -148,10 +153,11 @@ class CouchpilotServer(ThreadingHTTPServer):
 
     def __init__(
         self, port: int, *, mode: DbMode, db_path: Path | None, dist: Path, runtime: dict, settings: Settings,
-        env_path: Path = ROOT / ".env",
+        env_path: Path = ROOT / ".env", config_dir: Path = CONFIG_DIR,
     ):
         self.mode = mode
         self.env_path = env_path
+        self.config_dir = config_dir
         self.db_path = db_path
         self.dist = dist.resolve()
         self.runtime = runtime
@@ -193,6 +199,8 @@ class Handler(BaseHTTPRequestHandler):
                 if method != "POST":
                     raise ApiError(405, "Method not allowed")
                 self._save_env()
+            elif url.path == "/couchpilot/config":
+                self._config(method)
             elif url.path.startswith("/api/"):
                 if self.server.mode != "local":
                     raise ApiError(404, "No local API: DB_MODE=remote, the page reads Supabase")
@@ -209,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(e.status, {"error": e.message})
         except Exception:
             log.exception("%s %s failed", method, self.path)
-            self._json(500, {"error": "Internal error; see the jobhunter serve console."})
+            self._json(500, {"error": "Internal error; see the couchpilot serve console."})
 
     def _api(self, method: str, path: str, q: dict[str, list[str]]) -> None:
         def one(key: str) -> str | None:
@@ -266,7 +274,32 @@ class Handler(BaseHTTPRequestHandler):
         self.server.runtime = runtime_config(self.server.mode)
         self._json(200, {"saved": True, "runtime": self.server.runtime})
 
-    def _json_body(self) -> dict[str, Any]:
+    def _config(self, method: str) -> None:
+        """The Config page: read every config/*.yaml, or validate and write one (configfile.py)."""
+        cfg_dir = self.server.config_dir
+        if method == "GET":
+            self._json(200, {"files": configfile.read_all(cfg_dir)})
+            return
+        if method != "POST":
+            raise ApiError(405, "Method not allowed")
+        body = self._json_body(max_bytes=configfile.MAX_BYTES * 2)
+        try:
+            saved = configfile.save(
+                cfg_dir, str(body.get("name")), body.get("version"), text=body.get("text"), data=body.get("data")
+            )
+        except configfile.ConfigInputError as e:
+            self._json(400, {"error": e.problems[0], "problems": e.problems})
+            return
+        except configfile.ConfigConflict as e:
+            raise ApiError(409, str(e)) from None
+        config.settings.cache_clear()
+        # approve / reject read the limits and exclusions: use the new ones right away. While profile, roles and
+        # exclusions are not all there yet, decisions keep the previous settings.
+        with contextlib.suppress(ConfigError):
+            self.server.settings = load_settings(cfg_dir, self.server.settings.root)
+        self._json(200, {"saved": True, "file": saved})
+
+    def _json_body(self, max_bytes: int = 4096) -> dict[str, Any]:
         """Writes come only from this dashboard: JSON content type (a cross-site form cannot send it without a CORS
         preflight, which this server never grants) and, when the browser says, a loopback same-site origin."""
         origin = self.headers.get("Origin")
@@ -277,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
         if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
             raise ApiError(415, "Send JSON")
         length = _int(self.headers.get("Content-Length"), 0, 0, 1 << 20)
-        if length > 4096:
+        if length > max_bytes:
             raise ApiError(413, "Body too large")
         try:
             body = json.loads(self.rfile.read(length) or b"{}")

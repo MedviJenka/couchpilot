@@ -4,7 +4,7 @@
   ],
   "permissions": {
     "allow": [
-      "Bash(uv run jobhunter:*)",
+      "Bash(uv run couchpilot:*)",
       "Bash(uv run pytest:*)",
       "Read(./data/**)",
       "Read(./config/**)",

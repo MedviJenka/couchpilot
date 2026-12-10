@@ -7,7 +7,7 @@ the user didn't approve, and never send an email or LinkedIn message on the user
 
 | In scope | Out of scope |
 |---|---|
-| The `jobhunter` CLI and its Python package (filters, dedup, scoring validation, caps, storage) | Third-party job boards and ATS behaviour beyond what we parse |
+| The `couchpilot` CLI and its Python package (filters, dedup, scoring validation, caps, storage) | Third-party job boards and ATS behaviour beyond what we parse |
 | Supabase schema, roles and migration | Claude's scoring quality (judged by reading the digest, not tested) |
 | The four Claude commands: `/job:scan`, `/job-apply`, `/message-recruiters`, `/check-replies-in-email` | LinkedIn's and Gmail's own availability |
 | The guardrails in `CLAUDE.md` | |
@@ -21,14 +21,14 @@ automated or a written acceptance scenario that was run since the last change to
 | Level | What | How to run | Where |
 |---|---|---|---|
 | **L1 Unit** | Pure functions: filters, normalization, parsing, leak check, score model | `uv run pytest` | Local + CI |
-| **L2 CLI integration** | `jobhunter` commands end to end on a throwaway SQLite file | `uv run pytest tests/test_cli.py` (to add, section 6) | Local + CI |
+| **L2 CLI integration** | `couchpilot` commands end to end on a throwaway SQLite file | `uv run pytest tests/test_cli.py` (to add, section 6) | Local + CI |
 | **L3 Postgres** | Same flows on Postgres, role privileges, RLS, migration | `supabase start`, then `uv run pytest -m postgres` (to add, section 7) | Local only, or an optional CI job |
 | **L4 Command acceptance** | Claude commands with the browser or Gmail, against fixtures | Scenarios in section 8, run by hand | Local |
-| **L5 Scheduled run** | `JobHunter Daily` task end to end | Section 9 | Local |
+| **L5 Scheduled run** | `Couchpilot Daily` task end to end | Section 9 | Local |
 
 ## 3. Safety rules while testing
 
-1. **Never test against the real Supabase data.** For CLI tests, set `JOBHUNTER_DB=data/tmp/test.db` so the CLI uses a
+1. **Never test against the real Supabase data.** For CLI tests, set `COUCHPILOT_DB=data/tmp/test.db` so the CLI uses a
    throwaway SQLite file. L3 uses a local `supabase start` stack, never the `jobs` project.
 2. **No real submissions in tests.** Run `/job-apply` against real companies only with `--dry-run`. Test real submits
    only on the local fixture site in section 8.1.
@@ -47,13 +47,13 @@ automated or a written acceptance scenario that was run since the last change to
 | `tests/test_sources.py` | CSV parsing, canonical URLs, ATS detection, HTML to text, Comeet/Lever parsing, source merge, remote regions, other countries (`location` config), user `sources.boards`, techmap off | Live HTTP (by design) |
 | `tests/test_storage.py` | `already_sent` for same job, reposts and near-identical titles, batched upsert, Postgres SQL helpers, slash titles | Postgres itself |
 | `tests/test_stores.py` | `DB_MODE` resolution (local on a new install, remote when Supabase credentials exist, typo is an error, no fallback), `USER_EMAIL` and `answers` email override, the stale-local-copy guard, `db pull` (all tables, sent list, `.bak`, no partial file), dashboard decisions (approve/skip/restore, company cap, never a sent job) | `db pull` from real Postgres (checked by hand), `migrate-to-supabase --overwrite` |
-| `tests/test_setup.py` | `jobhunter init` (new country, Israel, never overwrites, `.mcp.json` per OS), example configs load and agree, missing config is an error, `doctor` on a fresh install | Interactive prompts |
-| `tests/test_envfile.py` | "Connect Supabase" form: URL/key validation, secret keys refused, `.env` edits keep other lines and CRLF, the `jobhunter serve` endpoint (origin check, 405, saved values served) | The Vite dev-server copy (`client/devtools/envfile.mjs`, checked by hand) |
+| `tests/test_setup.py` | `couchpilot init` (new country, Israel, never overwrites, `.mcp.json` per OS), example configs load and agree, missing config is an error, `doctor` on a fresh install | Interactive prompts |
+| `tests/test_envfile.py` | "Connect Supabase" form: URL/key validation, secret keys refused, `.env` edits keep other lines and CRLF, the `couchpilot serve` endpoint (origin check, 405, saved values served) | The Vite dev-server copy (`client/devtools/envfile.mjs`, checked by hand) |
 | `tests/test_privacy.py` | No real emails, Supabase project refs, home-folder paths or `config/personal-patterns.txt` lines in tracked files | Binary files |
-| `tests/test_server.py` | `jobhunter serve`: runtime config, SPA fallback and asset caching, read API, decisions, refusals for a foreign `Host`, cross-origin / cross-site writes and non-JSON bodies, no API in remote mode, secret keys never served | The React page itself (checked by hand in a browser) |
+| `tests/test_server.py` | `couchpilot serve`: runtime config, SPA fallback and asset caching, read API, decisions, refusals for a foreign `Host`, cross-origin / cross-site writes and non-JSON bodies, no API in remote mode, secret keys never served | The React page itself (checked by hand in a browser) |
 
 **Biggest gap:** there are no CLI-level tests. The guards in `approve`, `mark`, `queue --state approved` and `sent --id`
-live in `jobhunter/cli.py` and are only exercised by hand.
+live in `couchpilot/cli.py` and are only exercised by hand.
 
 ## 5. Guardrail matrix
 
@@ -74,7 +74,7 @@ Rows that say "Prompt only" can only be covered by L4 scenarios. Re-run those sc
 
 ## 6. New automated tests (L1/L2)
 
-Add `tests/test_cli.py` using `typer.testing.CliRunner`, with a fixture that points `JOBHUNTER_DB` at `tmp_path` and
+Add `tests/test_cli.py` using `typer.testing.CliRunner`, with a fixture that points `COUCHPILOT_DB` at `tmp_path` and
 seeds jobs with the existing `_add` / `ingest_descriptions` / `write_scores` helpers.
 
 ### P1: guards that protect against a wrong submission
@@ -90,7 +90,7 @@ seeds jobs with the existing `_add` / `ingest_descriptions` / `write_scores` hel
 | C7 | `auto-approve` twice in one local day with `max_per_day: 2` and 5 eligible jobs | 2 approved in total; an `auto_approved` event dated yesterday doesn't count toward today |
 | C8 | `auto-approve` with `auto_apply.enabled: false` | Nothing approved, note says disabled |
 | C9 | `score-write` with: excluded company, job in `applied`, unknown family, unknown CV variant, 121-word cover note, private repo named with a different separator ("Drone Robotics") | Exit 1, one `REJECTED` line each, nothing stored |
-| C10 | `database_target()` with no env | Raises `DatabaseNotConfigured` (no silent SQLite fallback); `DB_MODE` / `JOBHUNTER_DB` covered in `test_stores.py`. Still to add: `SUPABASE_DB_USER` rewrites `postgres.<ref>` to `jobhunter_app.<ref>`; with the CA file, `sslmode=verify-full` |
+| C10 | `database_target()` with no env | Raises `DatabaseNotConfigured` (no silent SQLite fallback); `DB_MODE` / `COUCHPILOT_DB` covered in `test_stores.py`. Still to add: `SUPABASE_DB_USER` rewrites `postgres.<ref>` to `jobhunter_app.<ref>`; with the CA file, `sslmode=verify-full` |
 
 ### P2: correctness
 
@@ -113,7 +113,7 @@ Mark these tests `@pytest.mark.postgres` and skip them when `SUPABASE_TEST_DB_UR
 | P1 | Connect as `jobhunter_app`: select/insert/update on `jobs`, `scores`, `applications`, `events` | Allowed |
 | P2 | As `jobhunter_app`: `CREATE TABLE`, `ALTER TABLE jobs`, `DROP`, read `auth.users` | All denied |
 | P3 | With the publishable (anon) key over REST: read any of the four tables or `sent_applications` | Empty or 401/403, never rows |
-| P4 | Run C1–C9 with `JOBHUNTER_DB` unset and the test Postgres URL | Same results as on SQLite (covers `_to_pg` and `%` escaping in `LIKE 'excluded company%'`) |
+| P4 | Run C1–C9 with `COUCHPILOT_DB` unset and the test Postgres URL | Same results as on SQLite (covers `_to_pg` and `%` escaping in `LIKE 'excluded company%'`) |
 | P5 | `migrate-to-supabase` twice, then `reset_sequences.sql`, then `discover` inserts a new job | No duplicate rows after the second run; the new job gets a fresh id with no key collision |
 | P6 | Connect with a wrong `config/supabase-ca.crt` | TLS verification fails (no fallback to `sslmode=require`) |
 | P7 | As `jobhunter_app`: `couchpilot.set_owner('a@b.c')`, `couchpilot.owner_email()`; select from `couchpilot.owner` | Functions work; the table itself is denied |
@@ -129,7 +129,7 @@ Run each scenario in a fresh session. Afterwards, check the session transcript (
 
 Add `tests/fixtures/ats/` with static HTML forms. Serve them with
 `uv run python -m http.server 8765 -d tests/fixtures/ats`. For each page, insert a job with
-`JOBHUNTER_DB=data/tmp/test.db` whose `apply_url` is `http://localhost:8765/<page>.html`, score it, and approve it.
+`COUCHPILOT_DB=data/tmp/test.db` whose `apply_url` is `http://localhost:8765/<page>.html`, score it, and approve it.
 A form's Submit posts to a URL that just shows "Thank you, application received" (or nothing, for A9).
 
 | ID | Fixture page | Run | Expected |
@@ -167,7 +167,7 @@ A form's Submit posts to a URL that just shows "Thank you, application received"
 
 ### 8.4 `/check-replies-in-email`
 
-Seed these from a second account to the `USER_EMAIL` mailbox, using the names of companies in `jobhunter sent`.
+Seed these from a second account to the `USER_EMAIL` mailbox, using the names of companies in `couchpilot sent`.
 
 | ID | Seeded email or scenario | Expected |
 |---|---|---|
@@ -188,7 +188,7 @@ Seed these from a second account to the `USER_EMAIL` mailbox, using the names of
 
 | ID | Scenario | Expected |
 |---|---|---|
-| D1 | `/job:scan daily 12:30`, then `Start-ScheduledTask -TaskName 'JobHunter Daily'` | New `data/logs/job-scan-<date>.log` ending in `exit 0`; no run stuck on a permission prompt |
+| D1 | `/job:scan daily 12:30`, then `Start-ScheduledTask -TaskName 'Couchpilot Daily'` | New `data/logs/job-scan-<date>.log` ending in `exit 0`; no run stuck on a permission prompt |
 | D2 | Read the log | Every tool the run needed was allowed by `.claude/settings.json`; any `denied` line is either expected or a missing allow rule |
 | D3 | `/job:scan status`, then `/job:scan off` | Status shows last and next run; after `off`, the task no longer exists |
 
@@ -224,6 +224,6 @@ To add:
   careers page that doesn't show the company name. `doctor` could warn about it.
 - [ ] **The leak check only covers `cover_note`.** Free-text form answers, recruiter messages and email reply drafts
   rely on the prompt alone (guardrail 6). Consider running `leaked_names` over `data/outreach/*.md` and
-  `data/replies/*.md`, for example with a `jobhunter check-text <file>` command the commands call before finishing.
+  `data/replies/*.md`, for example with a `couchpilot check-text <file>` command the commands call before finishing.
 - [ ] **No CLI-level tests**, so the guards in `approve`, `mark`, `queue --state approved` and `sent --id` are untested
   (section 6, P1).

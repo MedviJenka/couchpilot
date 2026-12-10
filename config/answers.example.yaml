@@ -1,4 +1,4 @@
-# Answers used to fill application forms. `uv run jobhunter init` copies this to config/answers.yaml (git-ignored).
+# Answers used to fill application forms. `uv run couchpilot init` copies this to config/answers.yaml (git-ignored).
 # RULE: null means unknown. If a required form question has no answer here, /job-apply marks the job
 # needs_input and moves on. It never guesses. Add the answer here and the next run retries the job.
 
@@ -6,7 +6,7 @@ identity:
   first_name: Alex
   last_name: Example
   full_name: Alex Example
-  # email: not here. It is USER_EMAIL in .env, the one email the system uses (`uv run jobhunter answers` fills it in).
+  # email: not here. It is USER_EMAIL in .env, the one email the system uses (`uv run couchpilot answers` fills it in).
   phone: "+1 555 0100"              # international format
   phone_local: null                 # the same number in local format, for forms that want it
   city: Springfield

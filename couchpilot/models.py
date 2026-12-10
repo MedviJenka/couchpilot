@@ -21,7 +21,7 @@ class State(StrEnum):
     CLOSED = "closed"                  # no longer listed / not accepting applications
 
 
-# States `jobhunter mark` may set (the results of an apply attempt).
+# States `couchpilot mark` may set (the results of an apply attempt).
 MARKABLE = {
     State.APPLIED,
     State.NEEDS_MANUAL,

@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from jobhunter import db
-from jobhunter.config import ROOT, load_settings
+from couchpilot import db
+from couchpilot.config import ROOT, load_settings
 
 FIXTURE_CONFIG = Path(__file__).parent / "fixtures" / "config"
 

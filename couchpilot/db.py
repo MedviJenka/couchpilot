@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS events (
     detail  TEXT
 );
 
--- Local file only: where this copy came from (`jobhunter db pull`), so DB_MODE=local never starts on a stale copy.
+-- Local file only: where this copy came from (`couchpilot db pull`), so DB_MODE=local never starts on a stale copy.
 CREATE TABLE IF NOT EXISTS meta (
     key    TEXT PRIMARY KEY,
     value  TEXT NOT NULL
@@ -129,7 +129,7 @@ def _to_pg(sql: str) -> str:
 
 
 class PgConnection:
-    """The slice of the sqlite3.Connection API that jobhunter uses, on top of psycopg (Supabase Postgres)."""
+    """The slice of the sqlite3.Connection API that couchpilot uses, on top of psycopg (Supabase Postgres)."""
 
     def __init__(self, url: str):
         import psycopg

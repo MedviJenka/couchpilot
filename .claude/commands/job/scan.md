@@ -5,7 +5,7 @@ argument-hint: "[now | daily [HH:MM] | off | status] [--no-linkedin] [--apply]"
 
 Job scan. Arguments: `$ARGUMENTS`. Follow every guardrail in CLAUDE.md. State lives in the store chosen by `DB_MODE` in `.env`
 (Supabase or the local SQLite file); the CLI picks it, so every step below works the same in both.
-If a `jobhunter` command says the local file was never copied from Supabase, stop and report that: do not work around it.
+If a `couchpilot` command says the local file was never copied from Supabase, stop and report that: do not work around it.
 
 Pick the mode from the first argument (default `now`).
 
@@ -14,10 +14,10 @@ Run steps 1–6 below. Skip step 2 with `--no-linkedin`. Step 5 runs **only with
 submitted and the user approves from the digest. The daily scheduled run is `/job:scan now --apply`.
 
 ### 1. Discover and fetch descriptions
-Run `uv run jobhunter discover`, then `uv run jobhunter enrich`. Keep their summary lines for the final report.
+Run `uv run couchpilot discover`, then `uv run couchpilot enrich`. Keep their summary lines for the final report.
 
 ### 2. Read LinkedIn postings (skip if `--no-linkedin`)
-Get the queue: `uv run jobhunter queue --state needs-description --source linkedin --json`. It is already
+Get the queue: `uv run couchpilot queue --state needs-description --source linkedin --json`. It is already
 capped at the per-run page-view limit and ordered best-first.
 
 For each item, in order:
@@ -34,7 +34,7 @@ For each item, in order:
 6. Wait a random 8–20 seconds (`browser_wait_for` with `time`) before the next page.
 
 After every 10 items, and at the end, Write the collected objects as a JSON list to
-`data/tmp/linkedin-<HHMMSS>.json`, then run `uv run jobhunter ingest-description --file <that file>`.
+`data/tmp/linkedin-<HHMMSS>.json`, then run `uv run couchpilot ingest-description --file <that file>`.
 
 This step only reads. Never click Apply, Easy Apply, Follow, Save or anything else on LinkedIn here.
 
@@ -63,7 +63,7 @@ Extractor for `browser_evaluate`:
 
 ### 3. Score
 Read `data/profile.md`, `config/roles.yaml` (`families`: `priority`, `label`, `cv`) and `config/profile.yaml`
-(`candidate.years_experience`, `candidate.home_city`, `location`, `scoring.preferences`, `auto_apply`) once. Then loop. Run `uv run jobhunter queue --state unscored --json` and score every
+(`candidate.years_experience`, `candidate.home_city`, `location`, `scoring.preferences`, `auto_apply`) once. Then loop. Run `uv run couchpilot queue --state unscored --json` and score every
 job it returns. Stop when the queue is empty or you have scored 120 jobs this run.
 
 For each job, produce:
@@ -91,20 +91,20 @@ For each job, produce:
   CVs, pick the one that matches what the job emphasizes.
 - **why**: at most 2 sentences. **must_have_gaps**: short phrases.
 - **cover_note**: at most 120 words, first person, in English (in the posting's language only if it is not English
-  and the user speaks it, per `languages` in `uv run jobhunter answers`).
+  and the user speaks it, per `languages` in `uv run couchpilot answers`).
   Use facts from the CV text and public repos only (guardrail 6). Name 2–3 concrete matches to the posting.
   No clichés and no greeting line.
 
-Write the list to `data/tmp/scores-<HHMMSS>.json` and run `uv run jobhunter score-write --file <that file>`.
+Write the list to `data/tmp/scores-<HHMMSS>.json` and run `uv run couchpilot score-write --file <that file>`.
 If it prints `REJECTED` lines, fix only those items and submit them again.
 
 ### 4. Digest
-Run `uv run jobhunter digest`.
+Run `uv run couchpilot digest`.
 
 ### 5. Auto-apply (only with `--apply`)
-Run `uv run jobhunter auto-approve`. If `uv run jobhunter queue --state approved --json` returns anything
+Run `uv run couchpilot auto-approve`. If `uv run couchpilot queue --state approved --json` returns anything
 (auto-approved or approved by the user earlier), Read `.claude/commands/job-apply.md` and follow it for those jobs
-(real submissions, not a dry run). Then run `uv run jobhunter digest` again.
+(real submissions, not a dry run). Then run `uv run couchpilot digest` again.
 
 ### 6. Report
 Report in a few lines:
@@ -112,12 +112,12 @@ Report in a few lines:
 - the top 5 matches as `#id fit company: title`
 - jobs auto-applied
 - anything that needs the user (needs_input questions, Easy Apply list, LinkedIn login)
-- CVs already sent in the last 30 days (`uv run jobhunter sent --days 30`)
+- CVs already sent in the last 30 days (`uv run couchpilot sent --days 30`)
 - the digest path
 
 ## `daily [HH:MM]`: run the scan every day
 - **Windows:** `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/register-task.ps1 -At <HH:MM>` (default
-  `12:30`). The "JobHunter Daily" task runs `scripts/daily.ps1` while the user is logged on.
+  `12:30`). The "Couchpilot Daily" task runs `scripts/daily.ps1` while the user is logged on.
 - **macOS / Linux:** `sh scripts/schedule-cron.sh install <HH:MM>` (default `12:30`). The crontab line runs
   `scripts/daily.sh`.
 
@@ -125,11 +125,11 @@ Both run `/job:scan now --apply` (scan, then submit approved jobs and, if `auto_
 `auto_apply.min_fit`). Report the time it was registered for and the log folder `data/logs/`.
 
 ## `off`: stop the daily scan
-- Windows: `powershell -NoProfile -Command "Unregister-ScheduledTask -TaskName 'JobHunter Daily' -Confirm:$false"`.
+- Windows: `powershell -NoProfile -Command "Unregister-ScheduledTask -TaskName 'Couchpilot Daily' -Confirm:$false"`.
 - macOS / Linux: `sh scripts/schedule-cron.sh remove`.
 
 ## `status`
-- Windows: `powershell -NoProfile -Command "Get-ScheduledTask -TaskName 'JobHunter Daily' | Get-ScheduledTaskInfo | Format-List LastRunTime,LastTaskResult,NextRunTime"`.
+- Windows: `powershell -NoProfile -Command "Get-ScheduledTask -TaskName 'Couchpilot Daily' | Get-ScheduledTaskInfo | Format-List LastRunTime,LastTaskResult,NextRunTime"`.
 - macOS / Linux: `sh scripts/schedule-cron.sh status`.
 
-Say "not scheduled" if there is none, then run `uv run jobhunter report` and `uv run jobhunter sent --days 7`.
+Say "not scheduled" if there is none, then run `uv run couchpilot report` and `uv run couchpilot sent --days 7`.

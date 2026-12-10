@@ -224,7 +224,7 @@ def render_markdown(p: dict[str, Any]) -> str:
 def load(settings: Settings) -> dict[str, Any]:
     path = settings.data_dir / "profile.json"
     if not path.exists():
-        raise FileNotFoundError("data/profile.json missing. Run `uv run jobhunter profile build` first.")
+        raise FileNotFoundError("data/profile.json missing. Run `uv run couchpilot profile build` first.")
     return json.loads(path.read_text(encoding="utf-8"))
 
 

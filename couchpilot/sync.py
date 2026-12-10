@@ -1,6 +1,6 @@
 """Moving state between the two stores, and the guard that keeps DB_MODE=local off a stale copy.
 
-Supabase -> local file: `jobhunter db pull` (this module). Local file -> Supabase: `jobhunter migrate-to-supabase`.
+Supabase -> local file: `couchpilot db pull` (this module). Local file -> Supabase: `couchpilot migrate-to-supabase`.
 The sent-CV list lives in whichever store is active, so switching stores without copying could send a CV twice.
 """
 
@@ -20,7 +20,7 @@ def local_store_problem(path: Path) -> str | None:
 
     With Supabase credentials in .env, the local file has to be a copy of Supabase (`db pull`) before it is used:
     otherwise the CLI would apply from a list of sent CVs that is missing everything recorded remotely.
-    JOBHUNTER_DB without DB_MODE (throwaway test databases) is not checked.
+    COUCHPILOT_DB without DB_MODE (throwaway test databases) is not checked.
     """
     if os.environ.get("DB_MODE", "").strip().lower() not in ("local", "sqlite"):
         return None
@@ -35,7 +35,7 @@ def local_store_problem(path: Path) -> str | None:
             conn.close()
     return (
         f"DB_MODE=local, but {path} was never copied from Supabase, which holds the list of CVs already sent.\n"
-        "Copy it first:  uv run jobhunter db pull --replace\n"
+        "Copy it first:  uv run couchpilot db pull --replace\n"
         "Or switch back: DB_MODE=remote in .env."
     )
 

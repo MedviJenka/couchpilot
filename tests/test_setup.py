@@ -1,4 +1,4 @@
-"""`jobhunter init` / `doctor` and the example configs."""
+"""`couchpilot init` / `doctor` and the example configs."""
 
 from __future__ import annotations
 
@@ -10,10 +10,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jobhunter import config, setup
-from jobhunter.config import ROOT, ConfigError, load_settings
-from jobhunter.filters import Filters
-from jobhunter.sources import ats
+from couchpilot import config, setup
+from couchpilot.config import ROOT, ConfigError, load_settings
+from couchpilot.filters import Filters
+from couchpilot.sources import ats
 
 ME = setup.Identity(full_name="Dana Tester", phone="+49 30 1234567", city="Berlin", country="Germany",
                     country_code="de", github_user="dana-t", email="dana@example.com")
@@ -83,7 +83,7 @@ def test_mcp_config_per_os(tmp_path):
 
 def test_missing_config_is_an_error_not_empty_settings(tmp_path):
     (tmp_path / "profile.yaml").write_text("{}", encoding="utf-8")
-    with pytest.raises(ConfigError, match=r"roles\.yaml.*exclusions\.yaml.*jobhunter init"):
+    with pytest.raises(ConfigError, match=r"roles\.yaml.*exclusions\.yaml.*couchpilot init"):
         load_settings(tmp_path, tmp_path)
 
 
@@ -102,7 +102,7 @@ def test_doctor_on_a_fresh_install_names_what_is_missing(fresh, monkeypatch):
     setup.init(fresh, ME)
     monkeypatch.setattr(config, "ROOT", fresh)
     monkeypatch.setenv("USER_EMAIL", "dana@example.com")
-    monkeypatch.setenv("JOBHUNTER_DB", str(fresh / "data" / "jobs.db"))
+    monkeypatch.setenv("COUCHPILOT_DB", str(fresh / "data" / "jobs.db"))
     for key in ("DB_MODE", "SUPABASE_DB_URL", "SUPABASE_DB_PASSWORD"):
         monkeypatch.delenv(key, raising=False)
     missing = {c.item for c in setup.doctor(fresh) if c.status == "missing"} - {c.item for c in setup.check_tools()}

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from jobhunter import config, db, decisions, sync
-from jobhunter.filters import Filters
-from jobhunter.models import DescriptionIn, RawJob, State
-from jobhunter.pipeline import DiscoverReport, ingest_descriptions, upsert
-from jobhunter.scoring import write_scores
+from couchpilot import config, db, decisions, sync
+from couchpilot.filters import Filters
+from couchpilot.models import DescriptionIn, RawJob, State
+from couchpilot.pipeline import DiscoverReport, ingest_descriptions, upsert
+from couchpilot.scoring import write_scores
 
-ENV = ("DB_MODE", "JOBHUNTER_DB", "SUPABASE_DB_URL", "SUPABASE_DB_PASSWORD", "USER_EMAIL")
+ENV = ("DB_MODE", "COUCHPILOT_DB", "JOBHUNTER_DB", "SUPABASE_DB_URL", "SUPABASE_DB_PASSWORD", "USER_EMAIL")
 
 
 @pytest.fixture(autouse=True)
@@ -53,8 +53,9 @@ def mark_sent(conn, job_id: int) -> None:
         ({"DB_MODE": "local"}, "local"),
         ({"DB_MODE": " Remote "}, "remote"),
         ({"DB_MODE": "sqlite"}, "local"),
-        ({"JOBHUNTER_DB": "data/tmp/test.db"}, "local"),  # legacy: a set file means local
-        ({"DB_MODE": "remote", "JOBHUNTER_DB": "data/tmp/test.db"}, "remote"),  # an explicit choice wins
+        ({"COUCHPILOT_DB": "data/tmp/test.db"}, "local"),  # legacy: a set file means local
+        ({"JOBHUNTER_DB": "data/tmp/test.db"}, "local"),  # the pre-rename name still works
+        ({"DB_MODE": "remote", "COUCHPILOT_DB": "data/tmp/test.db"}, "remote"),  # an explicit choice wins
     ],
 )
 def test_db_mode(monkeypatch, env, mode):
@@ -72,7 +73,7 @@ def test_db_mode_typo_is_an_error_not_a_fallback(monkeypatch):
 def test_local_target_is_the_sqlite_path(monkeypatch, tmp_path):
     monkeypatch.setenv("DB_MODE", "local")
     assert config.database_target() == config.ROOT / "data" / "jobs.db"
-    monkeypatch.setenv("JOBHUNTER_DB", str(tmp_path / "x.db"))
+    monkeypatch.setenv("COUCHPILOT_DB", str(tmp_path / "x.db"))
     assert config.database_target() == tmp_path / "x.db"
 
 
@@ -128,7 +129,7 @@ def test_local_mode_refuses_a_file_never_copied_from_supabase(monkeypatch, tmp_p
     assert sync.local_store_problem(path) is None
 
     monkeypatch.delenv("DB_MODE")
-    monkeypatch.setenv("JOBHUNTER_DB", str(tmp_path / "throwaway.db"))
+    monkeypatch.setenv("COUCHPILOT_DB", str(tmp_path / "throwaway.db"))
     assert sync.local_store_problem(tmp_path / "throwaway.db") is None  # explicit test file: not guarded
 
 

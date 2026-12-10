@@ -1,5 +1,5 @@
 # Daily job hunt: discover, read LinkedIn postings, score, digest, auto-apply to high scores.
-# Run by the "JobHunter Daily" scheduled task (see register-task.ps1), or by hand.
+# Run by the "Couchpilot Daily" scheduled task (see register-task.ps1), or by hand.
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
