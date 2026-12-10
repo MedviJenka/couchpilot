@@ -56,8 +56,8 @@ def build(conn: sqlite3.Connection, settings: Settings, out_dir: Path | None = N
         "",
         "Pipeline: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1])),
         "",
-        "**Approve:** `uv run jobhunter approve <id> <id> ...` (or `--min-score 85`), then run `/job-apply` in Claude Code.",
-        "**Skip:** `uv run jobhunter reject <id> ...`. Details: `uv run jobhunter show <id>`.",
+        "**Approve:** `uv run couchpilot approve <id> <id> ...` (or `--min-score 85`), then run `/job-apply` in Claude Code.",
+        "**Skip:** `uv run couchpilot reject <id> ...`. Details: `uv run couchpilot show <id>`.",
         "",
     ]
 

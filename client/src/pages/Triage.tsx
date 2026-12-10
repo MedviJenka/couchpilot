@@ -176,7 +176,7 @@ export default function Triage() {
               </p>
             </div>
             <div className="card p-5 text-[12.5px] leading-relaxed text-ink-3">
-              Approval follows the same rules as <code className="text-ink-2">jobhunter approve</code>: at most 2 per company in 30 days, never a role whose CV was already sent.
+              Approval follows the same rules as <code className="text-ink-2">couchpilot approve</code>: at most 2 per company in 30 days, never a role whose CV was already sent.
               Jobs at fit ≥ {thresholds.autoMin} are usually auto-approved before they reach you.
             </div>
           </aside>

@@ -10,14 +10,14 @@ __pycache__/
 
 # Playwright persistent browser profile (holds your LinkedIn session cookies)
 .browser-profile/
-# Playwright MCP config for this machine (absolute paths), written by `uv run jobhunter init`
+# Playwright MCP config for this machine (absolute paths), written by `uv run couchpilot init`
 .mcp.json
 
 # Secrets and the one email (USER_EMAIL); see README.md
 .env
 .env.*
 
-# Your own config. `uv run jobhunter init` creates these from config/*.example.yaml
+# Your own config. `uv run couchpilot init` creates these from config/*.example.yaml
 config/profile.yaml
 config/answers.yaml
 config/roles.yaml
@@ -35,3 +35,7 @@ supabase.crt
 # dashboard build output and dependencies
 client/node_modules/
 client/dist/
+
+# backups the dashboard Config page keeps of your config
+config/*.bak
+config/*.tmp

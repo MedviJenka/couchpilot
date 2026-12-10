@@ -12,7 +12,7 @@ declare const atob: (data: string) => string; // a Node global; this config has 
 const REPO_ROOT = "..";
 
 /**
- * Production Content-Security-Policy. The page may only talk to its own origin (`jobhunter serve`'s /api in local mode),
+ * Production Content-Security-Policy. The page may only talk to its own origin (`couchpilot serve`'s /api in local mode),
  * Supabase (REST + Realtime) and the Claude API, so an injected script could not ship the viewer's Claude key or
  * session anywhere else. Dev mode skips it: Vite's HMR preamble is an inline script.
  */
@@ -24,7 +24,7 @@ function contentSecurityPolicy(): Plugin {
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
     "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.anthropic.com",
-    // frame-ancestors only works as an HTTP header: nginx.conf and jobhunter serve send it.
+    // frame-ancestors only works as an HTTP header: nginx.conf and couchpilot serve send it.
     "base-uri 'self'",
     "form-action 'self'",
     "object-src 'none'",
@@ -50,7 +50,7 @@ function looksSecret(key: string): boolean {
 }
 
 /**
- * /couchpilot.json, the page's runtime config (src/lib/runtime.ts), with the same rules as jobhunter/server.py.
+ * /couchpilot.json, the page's runtime config (src/lib/runtime.ts), with the same rules as couchpilot/server.py.
  * Only these public values are picked from .env by name: the secret key and database password never reach the page.
  */
 function runtimeConfig(env: Record<string, string>) {
@@ -58,7 +58,7 @@ function runtimeConfig(env: Record<string, string>) {
   if (raw && !["remote", "supabase", "local", "sqlite"].includes(raw)) {
     throw new Error(`DB_MODE=${raw} in .env: use DB_MODE=remote (Supabase) or DB_MODE=local (SQLite).`);
   }
-  const mode = raw === "local" || raw === "sqlite" || (!raw && !!env.JOBHUNTER_DB) ? "local" : "remote";
+  const mode = raw === "local" || raw === "sqlite" || (!raw && !!(env.COUCHPILOT_DB || env.JOBHUNTER_DB)) ? "local" : "remote";
   const key = (env.SUPABASE_PUBLISHABLE_KEY ?? "").trim();
   if (key && looksSecret(key)) throw new Error("SUPABASE_PUBLISHABLE_KEY in .env is a secret/service_role key. Use the publishable key.");
   return {
@@ -85,7 +85,7 @@ function couchpilotConfig(viteMode: string): Plugin {
       server.middlewares.use("/couchpilot/env", envMiddleware(`${REPO_ROOT}/.env`));
     },
     generateBundle() {
-      // For static hosting (Docker). `jobhunter serve` answers /couchpilot.json itself, from the live .env.
+      // For static hosting (Docker). `couchpilot serve` answers /couchpilot.json itself, from the live .env.
       this.emitFile({ type: "asset", fileName: "couchpilot.json", source: JSON.stringify(runtimeConfig(readEnv()), null, 2) + "\n" });
     },
   };
@@ -97,8 +97,9 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss(), contentSecurityPolicy(), couchpilotConfig(mode)],
     server: {
       port: 5173,
-      // DB_MODE=local: the data comes from `uv run jobhunter serve` (run it alongside `npm run dev`).
-      proxy: { "/api": { target: `http://127.0.0.1:${port}` } },
+      // DB_MODE=local: the data comes from `uv run couchpilot serve` (run it alongside `npm run dev`).
+      // The Config page edits config/*.yaml through couchpilot serve in either mode.
+      proxy: { "/api": { target: `http://127.0.0.1:${port}` }, "/couchpilot/config": { target: `http://127.0.0.1:${port}` } },
     },
     build: { chunkSizeWarningLimit: 1600 },
   };

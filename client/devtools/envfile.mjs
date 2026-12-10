@@ -1,5 +1,5 @@
 // POST /couchpilot/env for the Vite dev server: the "Connect Supabase" form writes SUPABASE_URL and
-// SUPABASE_PUBLISHABLE_KEY into the repo's .env. Same rules as jobhunter/envfile.py and jobhunter/server.py:
+// SUPABASE_PUBLISHABLE_KEY into the repo's .env. Same rules as couchpilot/envfile.py and couchpilot/server.py:
 // loopback only, JSON from a loopback origin, a real publishable key (never a secret one), other lines kept.
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 

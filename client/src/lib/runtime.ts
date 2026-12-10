@@ -1,6 +1,6 @@
 /**
  * Runtime config, read once before the app renders: GET /couchpilot.json. One source for every way the page is served:
- *   - `uv run jobhunter serve`: written live from the repo's .env (DB_MODE, USER_EMAIL, public Supabase values)
+ *   - `uv run couchpilot serve`: written live from the repo's .env (DB_MODE, USER_EMAIL, public Supabase values)
  *   - `npm run dev`: the Vite dev server writes it from ../.env (vite.config.ts)
  *   - Docker / static hosting: a file written at build time from the same values
  * Only public values ever appear here: the mode, the owner's email, the Supabase URL and the publishable key.
@@ -8,7 +8,7 @@
 export type DbMode = "remote" | "local";
 
 export interface Runtime {
-  /** remote: the browser reads Supabase, signed in as `email`. local: the same-origin /api of `jobhunter serve`. */
+  /** remote: the browser reads Supabase, signed in as `email`. local: the same-origin /api of `couchpilot serve`. */
   mode: DbMode;
   /** USER_EMAIL: the one account this cockpit belongs to. */
   email: string | null;

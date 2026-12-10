@@ -5,10 +5,8 @@ them by the roles you want, has Claude score each one against your CVs and GitHu
 the applications you approve through a real browser (Playwright MCP). It also drafts recruiter messages and answers to
 replies in your inbox, for you to send yourself. You stay on the couch; it does the legwork inside strict guardrails.
 
-Python (`uv run jobhunter ...`) owns state and every deterministic step: sources, filters, caps, "never twice".
+Python (`uv run couchpilot ...`) owns state and every deterministic step: sources, filters, caps, "never twice".
 Claude Code owns judgment (scoring, cover notes, drafts) and the browser.
-
-> The CLI and Python package are still named `jobhunter`.
 
 ## How it works
 
@@ -41,7 +39,7 @@ Windows, macOS and Linux all work.
 ```bash
 git clone https://github.com/MedviJenka/couchpilot.git && cd couchpilot
 uv sync
-uv run jobhunter init          # asks for your name, country, GitHub user and email; writes your own config
+uv run couchpilot init          # asks for your name, country, GitHub user and email; writes your own config
 ```
 
 `init` creates `config/profile.yaml`, `roles.yaml`, `exclusions.yaml`, `answers.yaml`, a `.env` with
@@ -55,9 +53,9 @@ file that exists. Then:
    `scoring.preferences` in `config/profile.yaml` (location, seniority, deal-breakers, in plain words).
 3. **Where to look**: outside Israel, add the companies you want to `sources.boards` (see [Countries and sources](#countries-and-sources)).
 4. **Form answers**: fill `config/answers.yaml`. Leave unknowns as `null`; a form that requires one is left for you.
-5. **Profile**: `uv run jobhunter profile build` reads your CVs and GitHub into `data/profile.md`, the only source of
+5. **Profile**: `uv run couchpilot profile build` reads your CVs and GitHub into `data/profile.md`, the only source of
    facts for anything sent to employers.
-6. **Check**: `uv run jobhunter doctor` lists anything missing.
+6. **Check**: `uv run couchpilot doctor` lists anything missing.
 7. **Run**: open Claude Code in the folder and run `/job:scan now`. The first time the Playwright browser opens, sign in
    to LinkedIn in it yourself (the session stays in `.browser-profile/`).
 
@@ -80,14 +78,14 @@ In Claude Code:
 From the shell:
 
 ```bash
-uv run jobhunter --help                    # every command
-uv run jobhunter doctor                    # is everything set up?
-uv run jobhunter queue --state approved    # jobs waiting to be submitted
-uv run jobhunter show <id>                 # everything known about one job
-uv run jobhunter approve <id>              # let /job-apply submit it
-uv run jobhunter sent --days 30            # CVs already sent
-uv run jobhunter report                    # funnel counts and recent applications
-uv run jobhunter serve                     # the dashboard on http://localhost:8888
+uv run couchpilot --help                    # every command
+uv run couchpilot doctor                    # is everything set up?
+uv run couchpilot queue --state approved    # jobs waiting to be submitted
+uv run couchpilot show <id>                 # everything known about one job
+uv run couchpilot approve <id>              # let /job-apply submit it
+uv run couchpilot sent --days 30            # CVs already sent
+uv run couchpilot report                    # funnel counts and recent applications
+uv run couchpilot serve                     # the dashboard on http://localhost:8888
 ```
 
 A good first week: run `/job:scan now`, read the digest, approve by hand, and try `/job-apply --dry-run` to watch a
@@ -97,7 +95,7 @@ form being filled. Turn on `auto_apply` only once you agree with the scores.
 
 Couchpilot web (`client/`, details in [client/README.md](client/README.md)) shows the pipeline live: cockpit, a
 swipe deck for triage, jobs, applications, a company graph, and a Claude copilot that runs on your own API key in the
-browser. Build it once with `cd client && npm ci && npm run build`, then `uv run jobhunter serve`. With nothing
+browser. Build it once with `cd client && npm ci && npm run build`, then `uv run couchpilot serve`. With nothing
 configured it opens on a fictional demo dataset.
 
 ## Countries and sources
@@ -132,13 +130,13 @@ contribution (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Where state lives
 
-`DB_MODE` in `.env` picks the store for the CLI and the dashboard together. `uv run jobhunter db status` shows which one
+`DB_MODE` in `.env` picks the store for the CLI and the dashboard together. `uv run couchpilot db status` shows which one
 is active.
 
 | | Local (`DB_MODE=local`, the default) | Remote (`DB_MODE=remote`) |
 |---|---|---|
 | State | `data/jobs.db` (SQLite) | Supabase Postgres |
-| Dashboard | `uv run jobhunter serve` (127.0.0.1, no sign-in) | `docker compose up --build -d` or `serve`; sign in as `USER_EMAIL` |
+| Dashboard | `uv run couchpilot serve` (127.0.0.1, no sign-in) | `docker compose up --build -d` or `serve`; sign in as `USER_EMAIL` |
 | Good for | one machine | several machines, the dashboard on your phone |
 
 <details>
@@ -159,14 +157,14 @@ is active.
 
    and `database.pooler_url` in `config/profile.yaml` (Supabase → Connect → Session pooler), unless `supabase link`
    already wrote it.
-3. `uv run jobhunter db setup`. It runs the admin SQL with `SUPABASE_ACCESS_TOKEN` (Supabase → Account → Access
+3. `uv run couchpilot db setup`. It runs the admin SQL with `SUPABASE_ACCESS_TOKEN` (Supabase → Account → Access
    Tokens), or without one asks once for the database admin (`postgres`) password, which it never saves. It creates the tables
    (`supabase/migrations/`), enables the `jobhunter_app` login with the password from `.env` `USER_EMAIL`
    the only account that can open the dashboard. Safe to run again.
    Put the Supabase CA certificate in `config/supabase-ca.crt` to verify TLS (the repo ships Supabase's public root CA).
 
 Moving between stores keeps one list of sent CVs, so no company gets the same CV twice:
-`uv run jobhunter migrate-to-supabase --overwrite` (local → remote) and `uv run jobhunter db pull --replace`
+`uv run couchpilot migrate-to-supabase --overwrite` (local → remote) and `uv run couchpilot db pull --replace`
 (remote → local). With Supabase credentials in `.env`, the CLI refuses a local file that was never copied from Supabase.
 </details>
 
@@ -196,7 +194,7 @@ These are in [CLAUDE.md](CLAUDE.md), and the CLI enforces the ones code can enfo
 ## Project layout
 
 ```
-jobhunter/            Python package and CLI (sources, filters, scoring, storage, init/doctor, local dashboard server)
+couchpilot/            Python package and CLI (sources, filters, scoring, storage, init/doctor, local dashboard server)
 client/               Couchpilot web dashboard (React)
 .claude/commands/     Claude Code commands (/job:scan, /job-apply, /message-recruiters, /check-replies-in-email)
 config/               *.example.yaml templates (your own copies are git-ignored)

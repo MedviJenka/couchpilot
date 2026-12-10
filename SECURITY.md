@@ -16,7 +16,7 @@ branch; there are no maintained release branches.
 
 - Prompt injection from job pages, LinkedIn profiles or emails that changes what Claude Code does
 - Anything that sends personal data (CVs, `config/answers.yaml`, `.env`, `data/`) somewhere it shouldn't go
-- The dashboard: `jobhunter serve`, the Docker image, the Supabase migrations and RLS policies
+- The dashboard: `couchpilot serve`, the Docker image, the Supabase migrations and RLS policies
 - Secrets reaching the browser (`/couchpilot.json` must only ever hold public values)
 
 ## Out of scope

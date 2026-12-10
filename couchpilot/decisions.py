@@ -1,4 +1,4 @@
-"""Approve / reject / restore rules shared by `jobhunter approve` and the local Couchpilot dashboard.
+"""Approve / reject / restore rules shared by `couchpilot approve` and the local Couchpilot dashboard.
 
 The remote dashboard enforces the same rules in SQL: public.couchpilot_decide in
 supabase/migrations/20261208000000_couchpilot_dashboard.sql. Keep the two in step.
@@ -30,7 +30,7 @@ class DecisionError(ValueError):
 
 
 def approve_problem(conn, settings: Settings, row, filters: Filters | None = None) -> str | None:
-    """Why this job cannot be approved, or None if it can (the `jobhunter approve` rules)."""
+    """Why this job cannot be approved, or None if it can (the `couchpilot approve` rules)."""
     jid = row["id"]
     cap = int(settings.limits.get("max_apps_per_company_30d", 2))
     if State(row["state"]) not in REAPPROVABLE:

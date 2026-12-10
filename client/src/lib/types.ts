@@ -1,6 +1,6 @@
 /**
  * Row shapes of the four tables, the same in Supabase (supabase/migrations/20261203000000_jobhunter_init.sql) and in the
- * local SQLite file (jobhunter/db.py). Timestamps are ISO-8601 UTC text.
+ * local SQLite file (couchpilot/db.py). Timestamps are ISO-8601 UTC text.
  */
 
 export type JobState =
@@ -102,7 +102,7 @@ export interface DecisionResult {
   previous_state: JobState;
 }
 
-/** Where the live data comes from: Supabase (DB_MODE=remote) or `jobhunter serve` (DB_MODE=local). */
+/** Where the live data comes from: Supabase (DB_MODE=remote) or `couchpilot serve` (DB_MODE=local). */
 export interface DataApi {
   loadDataset(eventLimit?: number): Promise<Dataset>;
   /** Re-read a handful of jobs after new events: the job rows, their scores and their application attempts. */

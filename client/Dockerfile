@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Couchpilot web dashboard for DB_MODE=remote: a static SPA served by an unprivileged nginx. The browser talks to the
-# remote Supabase project directly; nothing here runs a database. (DB_MODE=local: use `uv run jobhunter serve`.)
+# remote Supabase project directly; nothing here runs a database. (DB_MODE=local: use `uv run couchpilot serve`.)
 
 # ---- build ----------------------------------------------------------------------------------------------------------
 FROM node:22-alpine AS build
@@ -18,7 +18,7 @@ ARG USER_EMAIL=""
 ARG SUPABASE_URL=""
 ARG SUPABASE_PUBLISHABLE_KEY=""
 RUN case "$DB_MODE" in local|sqlite) \
-      echo "DB_MODE=$DB_MODE: the local database lives on your machine. Run 'uv run jobhunter serve' instead of Docker." >&2; exit 1;; \
+      echo "DB_MODE=$DB_MODE: the local database lives on your machine. Run 'uv run couchpilot serve' instead of Docker." >&2; exit 1;; \
     esac
 ENV DB_MODE=$DB_MODE \
     USER_EMAIL=$USER_EMAIL \

@@ -1,4 +1,4 @@
-"""`jobhunter db setup`: the one-time Supabase setup.
+"""`couchpilot db setup`: the one-time Supabase setup.
 
 It runs SQL with admin rights in one of two ways, never saved anywhere by this code:
   - SUPABASE_ACCESS_TOKEN in .env (Supabase > Account > Access Tokens): the Supabase Management API runs the SQL;

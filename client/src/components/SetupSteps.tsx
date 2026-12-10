@@ -18,7 +18,7 @@ export function SetupSteps() {
         <li>
           Create the tables and make <code>USER_EMAIL</code> from <code>.env</code> the owner, the only account that can open the cockpit. It uses <code>SUPABASE_ACCESS_TOKEN</code> from
           <code>.env</code> (Supabase → Account → Access Tokens):
-          <Cmd text="uv run jobhunter db setup" />
+          <Cmd text="uv run couchpilot db setup" />
         </li>
         <li>
           Auth → URL Configuration: add this site's address ({typeof window !== "undefined" ? window.location.origin : ""}) to the redirect URLs so magic links and Google sign-in come back here.

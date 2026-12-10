@@ -1,4 +1,4 @@
-"""`uv run jobhunter ...`: the only interface between Claude Code commands and the pipeline state."""
+"""`uv run couchpilot ...`: the only interface between Claude Code commands and the pipeline state."""
 
 from __future__ import annotations
 
@@ -112,8 +112,8 @@ def init(
         "     config/answers.yaml (form answers) and `scoring.preferences` in config/profile.yaml.\n"
         + ("" if who.israel else
            "     Outside Israel: add the companies you want to `sources.boards` in config/profile.yaml.\n")
-        + "  3. uv run jobhunter profile build      (reads your GitHub repos and CVs)\n"
-        "  4. uv run jobhunter doctor             (checks everything)\n"
+        + "  3. uv run couchpilot profile build      (reads your GitHub repos and CVs)\n"
+        "  4. uv run couchpilot doctor             (checks everything)\n"
         "  5. In Claude Code: /job:scan now"
     )
 
@@ -432,7 +432,7 @@ def sent(
 
 @app.command("migrate-to-supabase")
 def migrate_to_supabase(
-    sqlite_file: Annotated[Path | None, typer.Option(help="Source SQLite file (default JOBHUNTER_DB or data/jobs.db).")] = None,
+    sqlite_file: Annotated[Path | None, typer.Option(help="Source SQLite file (default COUCHPILOT_DB or data/jobs.db).")] = None,
     overwrite: Annotated[
         bool, typer.Option(help="Local rows replace Supabase rows with the same id (when switching back from DB_MODE=local).")
     ] = False,
@@ -499,11 +499,11 @@ def db_status() -> None:
     typer.echo(f"Last CV:    {last[:16] if last else 'none sent yet'}")
     if mode == "remote":
         if owner is False:
-            typer.echo("Dashboard:  tables not set up (uv run jobhunter db setup)")
+            typer.echo("Dashboard:  tables not set up (uv run couchpilot db setup)")
         elif owner is None:
-            typer.echo("Dashboard:  no owner yet; run `uv run jobhunter db set-owner`")
+            typer.echo("Dashboard:  no owner yet; run `uv run couchpilot db set-owner`")
         else:
-            match = "matches USER_EMAIL" if owner == email else "differs from USER_EMAIL; run `uv run jobhunter db set-owner`"
+            match = "matches USER_EMAIL" if owner == email else "differs from USER_EMAIL; run `uv run couchpilot db set-owner`"
             typer.echo(f"Dashboard:  owner {owner} ({match})")
 
 
@@ -522,7 +522,7 @@ def _dashboard_owner(conn) -> str | bool | None:
 def db_pull(
     replace: Annotated[bool, typer.Option(help="Replace a local file that already has rows (it is kept as a .bak).")] = False,
 ) -> None:
-    """Copy Supabase into the local SQLite file (JOBHUNTER_DB, default data/jobs.db), so DB_MODE=local starts current."""
+    """Copy Supabase into the local SQLite file (COUCHPILOT_DB, default data/jobs.db), so DB_MODE=local starts current."""
     dest = db_path()
     src = _connect_remote()
     try:
@@ -531,7 +531,7 @@ def db_pull(
     except FileExistsError as e:
         _fail(str(e))
     except OSError as e:
-        _fail(f"Could not replace {dest} ({e.strerror}). Stop `jobhunter serve` or anything else using it and retry.")
+        _fail(f"Could not replace {dest} ({e.strerror}). Stop `couchpilot serve` or anything else using it and retry.")
     finally:
         src.close()
     if db_mode() != "local":
@@ -609,7 +609,7 @@ def db_set_owner() -> None:
     conn = _connect_remote()
     try:
         if _dashboard_owner(conn) is False:
-            _fail("The dashboard tables are not in Supabase yet. Run `uv run jobhunter db setup` (it also sets the owner).")
+            _fail("The dashboard tables are not in Supabase yet. Run `uv run couchpilot db setup` (it also sets the owner).")
         with db.transaction(conn):
             previous = conn.execute("SELECT couchpilot.set_owner(?)", (email,)).fetchone()[0]
     finally:

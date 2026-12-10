@@ -4,7 +4,7 @@ from urllib.parse import unquote, urlsplit
 import httpx
 import pytest
 
-from jobhunter import dbsetup
+from couchpilot import dbsetup
 
 REF = "abcdefghijklmnopqrst"
 

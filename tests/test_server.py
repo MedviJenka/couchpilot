@@ -1,4 +1,4 @@
-"""`jobhunter serve`: runtime config, the local API, static files, and the loopback / cross-site write guards."""
+"""`couchpilot serve`: runtime config, the local API, static files, and the loopback / cross-site write guards."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from jobhunter import db, server
+from couchpilot import db, server
 from tests.test_stores import mark_sent, scored_job
 
 
@@ -123,7 +123,7 @@ def test_remote_mode_has_no_api(tmp_path, settings):
 
 
 def test_secret_keys_never_reach_the_page(monkeypatch):
-    from jobhunter.config import ConfigError
+    from couchpilot.config import ConfigError
 
     assert server.looks_secret("sb_secret_abc")
     assert not server.looks_secret("sb_publishable_abc")
