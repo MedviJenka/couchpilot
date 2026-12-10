@@ -499,7 +499,7 @@ def db_status() -> None:
     typer.echo(f"Last CV:    {last[:16] if last else 'none sent yet'}")
     if mode == "remote":
         if owner is False:
-            typer.echo("Dashboard:  migration not applied (supabase db push --remote)")
+            typer.echo("Dashboard:  tables not set up (uv run jobhunter db setup)")
         elif owner is None:
             typer.echo("Dashboard:  no owner yet; run `uv run jobhunter db set-owner`")
         else:
@@ -538,6 +538,65 @@ def db_pull(
         typer.echo("DB_MODE is remote, so the CLI keeps using Supabase. Set DB_MODE=local in .env to use this file.")
 
 
+@db_app.command("setup")
+def db_setup() -> None:
+    """One-time Supabase setup: create the tables, enable the app login and make USER_EMAIL the dashboard owner.
+
+    Uses SUPABASE_ACCESS_TOKEN from .env (Supabase > Account > Access Tokens) when set; otherwise asks once for the
+    database admin (postgres) password and never saves it. Safe to run again.
+    """
+    import os
+
+    import httpx
+    import psycopg
+
+    from . import dbsetup
+
+    try:
+        app_url, email = remote_db_url(), user_email()
+    except ConfigError as e:
+        _fail(str(e))
+
+    def connect(url: str):
+        return psycopg.connect(url, autocommit=True, prepare_threshold=None, connect_timeout=20)
+
+    def app_login_ok() -> bool:
+        try:
+            connect(app_url).close()
+            return True
+        except psycopg.OperationalError:
+            return False
+
+    raw = None
+    try:
+        if token := os.environ.get("SUPABASE_ACCESS_TOKEN", "").strip():
+            ref = dbsetup.project_ref(os.environ.get("SUPABASE_URL", ""))
+            typer.echo(f"Using SUPABASE_ACCESS_TOKEN for project {ref}.")
+            q = dbsetup.api_query(token, ref)
+        else:
+            typer.echo("No SUPABASE_ACCESS_TOKEN in .env (Supabase > Account > Access Tokens), so this needs the")
+            typer.echo("database admin password: Supabase > Project Settings > Database. Used once, never saved.")
+            raw = connect(dbsetup.admin_url(app_url, typer.prompt("postgres password", hide_input=True)))
+            q = dbsetup.pg_query(raw)
+        for line in dbsetup.run(q, os.environ.get("SUPABASE_DB_PASSWORD"), email, app_login_ok):
+            typer.echo(line)
+    except dbsetup.SetupError as e:
+        _fail(f"Setup stopped: {e}")
+    except httpx.HTTPError as e:
+        _fail(f"Could not reach the Supabase API: {e}")
+    except psycopg.OperationalError as e:
+        last = str(e).strip().splitlines()[-1] if str(e).strip() else type(e).__name__
+        if "password authentication failed" in last:
+            _fail("Wrong postgres password. Or skip passwords: put SUPABASE_ACCESS_TOKEN=<token> in .env and retry.")
+        _fail(f"Could not reach Supabase: {last}")
+    except psycopg.Error as e:
+        _fail(f"Setup stopped, the failed step was rolled back: {str(e).strip().splitlines()[0]}")
+    finally:
+        if raw is not None:
+            raw.close()
+    typer.echo("Done. Open the dashboard and sign in as USER_EMAIL.")
+
+
 @db_app.command("set-owner")
 def db_set_owner() -> None:
     """Make USER_EMAIL the one account that can open the Couchpilot dashboard (remote mode)."""
@@ -550,7 +609,7 @@ def db_set_owner() -> None:
     conn = _connect_remote()
     try:
         if _dashboard_owner(conn) is False:
-            _fail("The dashboard migration is not in Supabase yet. Run `supabase db push --remote` first.")
+            _fail("The dashboard tables are not in Supabase yet. Run `uv run jobhunter db setup` (it also sets the owner).")
         with db.transaction(conn):
             previous = conn.execute("SELECT couchpilot.set_owner(?)", (email,)).fetchone()[0]
     finally:
