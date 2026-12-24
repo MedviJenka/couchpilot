@@ -16,6 +16,9 @@ ROUTE_LABELS = {"comeet": "Comeet", "lever": "Lever", "greenhouse": "Greenhouse"
 
 
 def route(row: sqlite3.Row) -> str:
+    if row["apply_type"] == "manual":  # a Facebook post with no job page: the user applies
+        url = row["apply_url"] or ""
+        return f"by hand: email {url.removeprefix('mailto:')}" if url.startswith("mailto:") else "by hand: see the Facebook post"
     ats = detect_ats(row["apply_url"] or row["url"])
     if ats in ROUTE_LABELS:
         return f"direct ({ROUTE_LABELS[ats]})"
@@ -56,8 +59,8 @@ def build(conn: sqlite3.Connection, settings: Settings, out_dir: Path | None = N
         "",
         "Pipeline: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1])),
         "",
-        "**Approve:** `uv run jobhunter approve <id> <id> ...` (or `--min-score 85`), then run `/job-apply` in Claude Code.",
-        "**Skip:** `uv run jobhunter reject <id> ...`. Details: `uv run jobhunter show <id>`.",
+        "**Approve:** `uv run couchpilot approve <id> <id> ...` (or `--min-score 85`), then run `/cpilot:apply` in Claude Code.",
+        "**Skip:** `uv run couchpilot reject <id> ...`. Details: `uv run couchpilot show <id>`.",
         "",
     ]
 
@@ -113,7 +116,7 @@ def build(conn: sqlite3.Connection, settings: Settings, out_dir: Path | None = N
     listing("Needs your input (add the answer to config/answers.yaml, then re-approve)", State.NEEDS_INPUT)
     listing("Apply by hand (Easy Apply)", State.EASY_APPLY_MANUAL)
     listing("Apply by hand (CAPTCHA / account required / unusual form)", State.NEEDS_MANUAL)
-    listing("Approved, waiting for /job-apply", State.APPROVED)
+    listing("Approved, waiting for /cpilot:apply", State.APPROVED)
 
     out_dir = out_dir or settings.data_dir / "digests"
     out_dir.mkdir(parents=True, exist_ok=True)

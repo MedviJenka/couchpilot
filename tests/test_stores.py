@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import pytest
 
-from jobhunter import config, db, decisions, sync
-from jobhunter.filters import Filters
-from jobhunter.models import DescriptionIn, RawJob, State
-from jobhunter.pipeline import DiscoverReport, ingest_descriptions, upsert
-from jobhunter.scoring import write_scores
+from couchpilot import config, db, decisions, sync
+from couchpilot.filters import Filters
+from couchpilot.models import DescriptionIn, RawJob, State
+from couchpilot.pipeline import DiscoverReport, ingest_descriptions, upsert
+from couchpilot.scoring import write_scores
 
-ENV = ("DB_MODE", "JOBHUNTER_DB", "SUPABASE_DB_URL", "SUPABASE_DB_PASSWORD", "USER_EMAIL")
+ENV = ("DB_MODE", "COUCHPILOT_DB", "JOBHUNTER_DB", "SUPABASE_DB_URL", "SUPABASE_DB_PASSWORD", "SUPABASE_URL", "USER_EMAIL")
+REF = "t3st5ref0fixture0001"
+PROJECT = f"https://{REF}.supabase.co"
 
 
 @pytest.fixture(autouse=True)
@@ -47,14 +49,16 @@ def mark_sent(conn, job_id: int) -> None:
 @pytest.mark.parametrize(
     ("env", "mode"),
     [
-        ({}, "local"),  # a new install: no Supabase credentials anywhere
-        ({"SUPABASE_DB_PASSWORD": "x"}, "remote"),  # credentials and no DB_MODE: remote, as before
-        ({"SUPABASE_DB_PASSWORD": "x", "DB_MODE": "local"}, "local"),
+        ({}, "local"),  # a new install: no Supabase project anywhere
+        ({"SUPABASE_URL": PROJECT}, "remote"),  # a project and no DB_MODE: remote, as before
+        ({"SUPABASE_URL": PROJECT, "DB_MODE": "local"}, "local"),
+        ({"SUPABASE_DB_PASSWORD": "x"}, "local"),  # an old password line alone no longer means remote
         ({"DB_MODE": "local"}, "local"),
         ({"DB_MODE": " Remote "}, "remote"),
         ({"DB_MODE": "sqlite"}, "local"),
-        ({"JOBHUNTER_DB": "data/tmp/test.db"}, "local"),  # legacy: a set file means local
-        ({"DB_MODE": "remote", "JOBHUNTER_DB": "data/tmp/test.db"}, "remote"),  # an explicit choice wins
+        ({"COUCHPILOT_DB": "data/tmp/test.db"}, "local"),  # legacy: a set file means local
+        ({"JOBHUNTER_DB": "data/tmp/test.db"}, "local"),  # the pre-rename name still works
+        ({"DB_MODE": "remote", "COUCHPILOT_DB": "data/tmp/test.db"}, "remote"),  # an explicit choice wins
     ],
 )
 def test_db_mode(monkeypatch, env, mode):
@@ -72,19 +76,21 @@ def test_db_mode_typo_is_an_error_not_a_fallback(monkeypatch):
 def test_local_target_is_the_sqlite_path(monkeypatch, tmp_path):
     monkeypatch.setenv("DB_MODE", "local")
     assert config.database_target() == config.ROOT / "data" / "jobs.db"
-    monkeypatch.setenv("JOBHUNTER_DB", str(tmp_path / "x.db"))
+    monkeypatch.setenv("COUCHPILOT_DB", str(tmp_path / "x.db"))
     assert config.database_target() == tmp_path / "x.db"
 
 
-def test_remote_without_credentials_never_falls_back_to_sqlite(monkeypatch):
+def test_remote_without_a_project_never_falls_back_to_sqlite(monkeypatch):
     monkeypatch.setenv("DB_MODE", "remote")
+    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://u:p@h:5432/db")  # an old password URL is not a way in
     with pytest.raises(config.DatabaseNotConfigured, match="DB_MODE=local"):
         config.database_target()
 
 
-def test_remote_url_from_env(monkeypatch):
-    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://u:p@h:5432/db")
-    assert config.database_target() == "postgresql://u:p@h:5432/db"
+def test_remote_target_is_the_project_ref(monkeypatch):
+    monkeypatch.setenv("DB_MODE", "remote")
+    monkeypatch.setenv("SUPABASE_URL", PROJECT + "/")
+    assert config.database_target() == REF
 
 
 # ---- USER_EMAIL ---------------------------------------------------------------------------------------------------
@@ -118,7 +124,7 @@ def test_local_mode_refuses_a_file_never_copied_from_supabase(monkeypatch, tmp_p
     monkeypatch.setenv("DB_MODE", "local")
     assert sync.local_store_problem(path) is None  # no Supabase in .env: a local-only setup is fine
 
-    monkeypatch.setenv("SUPABASE_DB_PASSWORD", "x")
+    monkeypatch.setenv("SUPABASE_URL", PROJECT)
     assert "never copied from Supabase" in sync.local_store_problem(path)
     db.connect(path).close()  # an empty or old file does not count either
     assert "db pull" in sync.local_store_problem(path)
@@ -128,7 +134,7 @@ def test_local_mode_refuses_a_file_never_copied_from_supabase(monkeypatch, tmp_p
     assert sync.local_store_problem(path) is None
 
     monkeypatch.delenv("DB_MODE")
-    monkeypatch.setenv("JOBHUNTER_DB", str(tmp_path / "throwaway.db"))
+    monkeypatch.setenv("COUCHPILOT_DB", str(tmp_path / "throwaway.db"))
     assert sync.local_store_problem(tmp_path / "throwaway.db") is None  # explicit test file: not guarded
 
 

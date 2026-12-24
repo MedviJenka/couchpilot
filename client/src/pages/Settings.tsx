@@ -69,8 +69,10 @@ function ClaudeSection() {
   const run = async (k: string, save: boolean) => {
     setTesting(true);
     setStatus(null);
-    const claude = await loadClaude();
+    let describe: ((e: unknown) => string) | null = null;
     try {
+      const claude = await loadClaude();
+      describe = claude.describeError;
       const name = await claude.testKey(k, prefs.claudeModel);
       if (save) {
         setClaudeKey(k);
@@ -78,7 +80,7 @@ function ClaudeSection() {
       }
       setStatus({ ok: true, text: `Works with ${name}.` });
     } catch (e) {
-      setStatus({ ok: false, text: claude.describeError(e) });
+      setStatus({ ok: false, text: describe ? describe(e) : e instanceof Error ? e.message : String(e) });
     } finally {
       setTesting(false);
     }
@@ -202,7 +204,7 @@ function ThresholdSection() {
         </Field>
       </div>
       <p className="text-[12px] text-ink-3">
-        <code>scoring.digest_min</code>, <code>scoring.strong_min</code> and <code>auto_apply.min_fit</code>. Display only: the pipeline reads its YAML, not these.
+        <code>scoring.digest_min</code>, <code>scoring.strong_min</code> and <code>auto_apply.min_fit</code>. Display only: the pipeline reads its YAML, not these. Edit the YAML on the Config page.
       </p>
       <Button size="sm" variant="ghost" onClick={() => setPrefs({ digestMin: DEFAULT_PREFS.digestMin, strongMin: DEFAULT_PREFS.strongMin, autoMin: DEFAULT_PREFS.autoMin })}>
         Reset to 60 / 80 / 85
@@ -232,7 +234,7 @@ function DataSection() {
           : auth === "not_owner"
             ? `Signed in as ${email}, not the owner`
             : auth === "no_owner"
-              ? "No owner yet: run uv run jobhunter db set-owner"
+              ? "No owner yet: run uv run couchpilot db set-owner"
               : auth === "needs_migration"
                 ? "Database migration not applied yet"
                 : auth === "loading"
@@ -262,7 +264,7 @@ function DataSection() {
         <dd className="text-ink-2">
           {mode === "local" ? (
             <>
-              <code>DB_MODE=local</code>: SQLite file served by <code>uv run jobhunter serve</code>
+              <code>DB_MODE=local</code>: SQLite file served by <code>uv run couchpilot serve</code>
             </>
           ) : (
             <>
@@ -286,15 +288,15 @@ function DataSection() {
         <summary className="cursor-pointer font-medium text-ink">Switch between remote and local</summary>
         <ul className="mt-2 list-disc space-y-1.5 pl-5 leading-relaxed">
           <li>
-            <b>To local:</b> set <code>DB_MODE=local</code> in <code>.env</code>, copy Supabase down once with <code>uv run jobhunter db pull --replace</code>, then open
-            the cockpit with <code>uv run jobhunter serve</code>.
+            <b>To local:</b> set <code>DB_MODE=local</code> in <code>.env</code>, copy Supabase down once with <code>uv run couchpilot db pull --replace</code>, then open
+            the cockpit with <code>uv run couchpilot serve</code>.
           </li>
           <li>
-            <b>Back to remote:</b> push what changed locally with <code>uv run jobhunter migrate-to-supabase --overwrite</code>, set <code>DB_MODE=remote</code>, then
-            <code> docker compose up --build -d</code> (or <code>uv run jobhunter serve</code>).
+            <b>Back to remote:</b> push what changed locally with <code>uv run couchpilot migrate-to-supabase --overwrite</code>, set <code>DB_MODE=remote</code>, then
+            <code> docker compose up --build -d</code> (or <code>uv run couchpilot serve</code>).
           </li>
           <li>
-            <code>uv run jobhunter db status</code> shows which store is active and what it holds.
+            <code>uv run couchpilot db status</code> shows which store is active and what it holds.
           </li>
         </ul>
       </details>

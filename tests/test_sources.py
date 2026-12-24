@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from jobhunter.pipeline import merge_sources
-from jobhunter.sources import ats
-from jobhunter.sources.techmap import parse_csv
-from jobhunter.text import html_to_text
-from jobhunter.urls import canonical_url, detect_ats, linkedin_job_id
+from couchpilot.pipeline import merge_sources
+from couchpilot.sources import ats
+from couchpilot.sources.techmap import parse_csv
+from couchpilot.text import html_to_text
+from couchpilot.urls import canonical_url, detect_ats, linkedin_job_id
 
 CSV = (
     '﻿"company","category","size","title","level","city","url","updated"\n'
@@ -48,7 +48,7 @@ def test_html_to_text_and_greenhouse_escaping():
 
 
 def test_role_excerpt_skips_company_boilerplate():
-    from jobhunter.text import role_excerpt
+    from couchpilot.text import role_excerpt
 
     desc = "About us\n" + "We are great. " * 200 + "\nResponsibilities:\n- Build agents\n" + "x " * 50 + "\nRequirements:\n- Python\n"
     out = role_excerpt(desc, 400)
@@ -115,7 +115,7 @@ def test_board_keeps_remote_abroad():
 # ---- other countries ------------------------------------------------------------------------------
 import pytest  # noqa: E402
 
-from jobhunter.sources import techmap  # noqa: E402
+from couchpilot.sources import techmap  # noqa: E402
 
 
 @pytest.fixture
@@ -156,7 +156,7 @@ def test_user_boards_become_board_companies():
 
 
 def test_user_boards_and_techmap_boards_are_fetched_once():
-    from jobhunter.pipeline import _unique_boards
+    from couchpilot.pipeline import _unique_boards
 
     companies = [{"name": "Acme", "greenhouseId": "acme"}, {"name": "ACME Inc", "greenhouseId": "ACME"}, {"name": "B", "leverId": "b"}]
     assert [c["name"] for c in _unique_boards(companies)] == ["Acme", "B"]

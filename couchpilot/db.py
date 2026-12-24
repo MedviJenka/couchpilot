@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS events (
     detail  TEXT
 );
 
--- Local file only: where this copy came from (`jobhunter db pull`), so DB_MODE=local never starts on a stale copy.
+-- Local file only: where this copy came from (`couchpilot db pull`), so DB_MODE=local never starts on a stale copy.
 CREATE TABLE IF NOT EXISTS meta (
     key    TEXT PRIMARY KEY,
     value  TEXT NOT NULL
@@ -98,6 +98,33 @@ def start_of_local_day() -> str:
 
 def events_since(conn: sqlite3.Connection, event: str, since: str) -> int:
     return int(conn.execute("SELECT COUNT(*) FROM events WHERE event = ? AND ts >= ?", (event, since)).fetchone()[0])
+
+
+LINKEDIN_VIEW_EVENT = "linkedin_view"
+FACEBOOK_VIEW_EVENT = "facebook_view"
+FACEBOOK_JOIN_EVENT = "facebook_join"  # detail: the group's canonical URL
+
+
+def last_event_ts(conn, event: str) -> str | None:
+    row = conn.execute("SELECT MAX(ts) FROM events WHERE event = ?", (event,)).fetchone()
+    return row[0] if row else None
+
+
+def applied_since(conn, since: str) -> int:
+    """Applications marked applied since `since` (the per-day submission budget)."""
+    row = conn.execute(
+        "SELECT COUNT(*) FROM applications WHERE status = ? AND created_at >= ?", (State.APPLIED.value, since)
+    ).fetchone()
+    return int(row[0])
+
+
+def lock_company(conn, company_norm: str) -> None:
+    """Serialize per-company cap checks with the dashboard (couchpilot_decide takes the same lock). SQLite: no-op,
+    its write transactions are already exclusive."""
+    if isinstance(conn, PgConnection):
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", ("couchpilot.company:" + (company_norm or ""),)
+        )
 
 
 class Row(tuple):
@@ -129,7 +156,7 @@ def _to_pg(sql: str) -> str:
 
 
 class PgConnection:
-    """The slice of the sqlite3.Connection API that jobhunter uses, on top of psycopg (Supabase Postgres)."""
+    """The slice of the sqlite3.Connection API that couchpilot uses, on top of psycopg (Supabase Postgres)."""
 
     def __init__(self, url: str):
         import psycopg

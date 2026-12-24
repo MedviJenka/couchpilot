@@ -5,7 +5,7 @@ import { Button, Input } from "./ui";
 
 /**
  * Two fields that write SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY into the repo's .env (POST /couchpilot/env, served by
- * `jobhunter serve` and the Vite dev server), then reload so the page reconnects. Secret keys are refused server-side.
+ * `couchpilot serve` and the Vite dev server), then reload so the page reconnects. Secret keys are refused server-side.
  */
 export function SupabaseConnect({ submitLabel = "Save and connect" }: { submitLabel?: string }) {
   const rt = runtime();

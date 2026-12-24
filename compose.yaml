@@ -1,10 +1,10 @@
 # Couchpilot web dashboard, DB_MODE=remote.
-#   docker compose up --build -d      ->  http://localhost:8888  (COUCHPILOT_PORT to change)
+#   docker compose up --build -d      ->  http://localhost:8888  (COUCHPILOT_PORT to change; bound to 127.0.0.1 only)
 #
-# The database is the REMOTE Supabase project that jobhunter uses. There is no database service here: the browser
+# The database is the REMOTE Supabase project that couchpilot uses. There is no database service here: the browser
 # reads Supabase directly with the publishable key, signed in as USER_EMAIL, and RLS lets only that account see rows
-# (supabase/migrations/20261208000000_couchpilot_dashboard.sql; `uv run jobhunter db set-owner`).
-# With DB_MODE=local the data is a SQLite file on this machine: run `uv run jobhunter serve` instead (the build stops).
+# (supabase/migrations/20261208000000_couchpilot_dashboard.sql; `uv run couchpilot db set-owner`).
+# With DB_MODE=local the data is a SQLite file on this machine: run `uv run couchpilot serve` instead (the build stops).
 #
 # Values come from ./.env (Compose reads it for ${...} substitution only). Only public values are passed:
 # never the secret key or database password. USER_EMAIL pre-fills the sign-in page.
@@ -22,7 +22,8 @@ services:
         SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
     image: couchpilot-web:latest
     ports:
-      - "${COUCHPILOT_PORT:-8888}:8888"
+      # Loopback only: /couchpilot.json carries USER_EMAIL and must not be reachable from the LAN.
+      - "127.0.0.1:${COUCHPILOT_PORT:-8888}:8888"
     restart: unless-stopped
     read_only: true
     tmpfs:

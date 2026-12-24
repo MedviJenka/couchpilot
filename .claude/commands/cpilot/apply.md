@@ -7,26 +7,31 @@ Apply to approved jobs. Arguments: `$ARGUMENTS`. Follow every guardrail in CLAUD
 With `--dry-run`, do everything except clicking the final Submit button, and do not run `mark` for the job.
 
 ## Setup
-1. Run `uv run jobhunter queue --state approved --json`. If ids were given, process only those, and only if
+1. Run `uv run couchpilot queue --state approved --json`. If ids were given, process only those, and only if
    they are in this list. Each item has `open_url`, `listing_url`, `route`, `cv_path`, `cv_variant` and `cover_note`.
-2. Run `uv run jobhunter answers --json` once. It is the **only** source of form answers: `config/answers.yaml`
+2. Run `uv run couchpilot answers --json` once. It is the **only** source of form answers: `config/answers.yaml`
    with `identity.email` set to `USER_EMAIL` from `.env` (the one email the system uses). If it prints a WARNING
    that USER_EMAIL is not set, a required email field means `needs_input`.
 
 ## For each job
 ### 0. Anti-spam check (always first)
-Run `uv run jobhunter sent --id <id>`. If it prints `ALREADY SENT`, do not open the form:
-`uv run jobhunter mark <id> failed --note "duplicate: CV already sent (#<earlier id>)"` and go to the next job.
-For a company you are unsure about (agency, renamed company), also run `uv run jobhunter sent --company "<name>"`.
+Run `uv run couchpilot sent --id <id>`. If it prints `ALREADY SENT`, do not open the form:
+`uv run couchpilot mark <id> failed --note "duplicate: CV already sent (#<earlier id>)"` and go to the next job.
+For a company you are unsure about (agency, renamed company), also run `uv run couchpilot sent --company "<name>"`.
 
 ### a. Reach the application form
+- **Route `by hand: ...`** (a Facebook post with no job page; `open_url` is a `mailto:` address or the post):
+  `uv run couchpilot mark <id> needs_manual --note "<route> (Facebook post: <listing_url>)"`. Never send the email,
+  message the poster or open the post; the user applies by hand.
 - **Route `direct (Comeet|Lever|Greenhouse)` or any non-LinkedIn URL:** `browser_navigate` to `open_url`.
   - Comeet: the form is on the page. Scroll or click "Apply" / "Apply for this position" if it is hidden.
   - Lever: add `/apply` to the URL if the form isn't shown.
   - Greenhouse: the form may be inside an iframe. Use the snapshot refs.
-- **Route LinkedIn:** `browser_navigate` to `listing_url` and run the extractor from `.claude/commands/job/scan.md` (step 2).
+- **Route LinkedIn:** first run `uv run couchpilot linkedin-view --job <id>`; it shares today's LinkedIn page-view
+  budget with `/cpilot:scan` and `/cpilot:message-recruiters`. If it prints `LINKEDIN CAP REACHED`, stop processing LinkedIn
+  jobs this run and leave them approved. Otherwise `browser_navigate` to `listing_url` and run the extractor from `.claude/commands/cpilot/scan.md` (step 2).
   - `blocked`: stop processing LinkedIn jobs this run and leave them approved.
-  - `easy_apply`: `uv run jobhunter mark <id> easy_apply_manual --note "Easy Apply"`. Do not click it.
+  - `easy_apply`: `uv run couchpilot mark <id> easy_apply_manual --note "Easy Apply"`. Do not click it.
   - `closed`: `mark <id> closed`.
   - Otherwise click the Apply button once. It opens the company site, usually in a new tab: use `browser_tabs`
     to select it. If LinkedIn shows a "continue to company site" dialog, continue.
@@ -56,10 +61,10 @@ Use `browser_snapshot` and `browser_fill_form` / `browser_type` / `browser_click
 4. Wait up to 20 s for confirmation text with `browser_wait_for`, e.g. "Thank you", "application has been
    received", "successfully submitted", or the same in the page's language (e.g. "תודה", "קיבלנו", "Vielen Dank"). Then `browser_take_screenshot`, filename `<id>-confirmation.png`.
 5. Record the result:
-   - **Confirmed:** `uv run jobhunter mark <id> applied --evidence "data/screens/<id>-filled.png,data/screens/<id>-confirmation.png"`
+   - **Confirmed:** `uv run couchpilot mark <id> applied --evidence "data/screens/<id>-filled.png,data/screens/<id>-confirmation.png"`
    - **Validation error you can fix from the answers:** fix it and submit again. Otherwise mark `needs_input` with the question.
    - **Unclear whether it went through:** `mark <id> failed --note "unconfirmed submit, check email"`. Never resubmit on your own.
-6. Close any extra tabs. Wait 5–10 s before the next job.
+6. Close any extra tabs. Wait a random 8–20 s (`browser_wait_for` with `time`) before the next job.
 
 ## Report
 Finish with a table: id, company, title, result (applied / needs_input + question / needs_manual + reason /

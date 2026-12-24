@@ -1,19 +1,23 @@
-"""`jobhunter serve`: runtime config, the local API, static files, and the loopback / cross-site write guards."""
+"""`couchpilot serve`: runtime config, the local API, static files, and the loopback / cross-site write guards."""
 
 from __future__ import annotations
 
 import http.client
 import json
+import shutil
 import threading
 
 import pytest
 
-from jobhunter import db, server
+from couchpilot import db, server
+from tests.conftest import FIXTURE_CONFIG
 from tests.test_stores import mark_sent, scored_job
 
 
 @pytest.fixture
 def local_server(tmp_path, settings, profile):
+    cfg = tmp_path / "config"
+    shutil.copytree(FIXTURE_CONFIG, cfg)
     path = tmp_path / "jobs.db"
     conn = db.connect(path)
     scored_job(conn, settings, profile, 1)
@@ -25,7 +29,9 @@ def local_server(tmp_path, settings, profile):
     (dist / "index.html").write_text("<!doctype html><title>Couchpilot</title>", encoding="utf-8")
     (dist / "assets" / "app-1234.js").write_text("console.log(1)", encoding="utf-8")
     runtime = {"mode": "local", "email": "me@example.com", "supabaseUrl": None, "supabaseKey": None}
-    httpd = server.CouchpilotServer(0, mode="local", db_path=path, dist=dist, runtime=runtime, settings=settings)
+    httpd = server.CouchpilotServer(
+        0, mode="local", db_path=path, dist=dist, runtime=runtime, settings=settings, config_dir=cfg
+    )
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     yield httpd.server_address[1]
@@ -86,6 +92,31 @@ def test_decisions_through_the_api(local_server):
     assert call(local_server, "POST", "/api/jobs/42/decision", {"decision": "approve"})[0] == 404
 
 
+def test_hand_edited_exclusions_apply_without_restart(local_server, tmp_path):
+    port, cfg = local_server, tmp_path / "config"
+    exclusions = cfg / "exclusions.yaml"
+    exclusions.write_text(
+        exclusions.read_text(encoding="utf-8").replace("companies:\n", "companies:\n  - name: Acme\n    aliases: [Acme]\n", 1),
+        encoding="utf-8",
+    )
+    status, _, _ = call(port, "POST", "/api/jobs/1/decision", {"decision": "approve"})
+    assert status == 409
+
+
+def test_dataset_exposes_the_company_cap(local_server):
+    _, data, _ = call(local_server, "GET", "/api/dataset")
+    assert data["policy"] == {"max_apps_per_company_30d": 2}
+
+
+def test_csp_names_only_this_supabase_project(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://abcd.supabase.co/")
+    remote = server.csp("remote")
+    assert "https://abcd.supabase.co wss://abcd.supabase.co " in remote and "*" not in remote
+    assert "supabase" not in server.csp("local")
+    monkeypatch.setenv("SUPABASE_URL", "not a url")
+    assert "supabase" not in server.csp("remote")
+
+
 @pytest.mark.parametrize(
     ("headers", "status"),
     [
@@ -123,7 +154,7 @@ def test_remote_mode_has_no_api(tmp_path, settings):
 
 
 def test_secret_keys_never_reach_the_page(monkeypatch):
-    from jobhunter.config import ConfigError
+    from couchpilot.config import ConfigError
 
     assert server.looks_secret("sb_secret_abc")
     assert not server.looks_secret("sb_publishable_abc")

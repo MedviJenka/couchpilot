@@ -16,6 +16,7 @@ const Applications = lazy(() => import("./pages/Applications"));
 const Constellation = lazy(() => import("./pages/Constellation"));
 const Copilot = lazy(() => import("./pages/Copilot"));
 const Settings = lazy(() => import("./pages/Settings"));
+const Config = lazy(() => import("./pages/Config"));
 
 export default function App() {
   return (
@@ -47,8 +48,8 @@ function Root() {
   }, []);
 
   // A live connection that is not usable yet (signed out, not a member, migration missing) gets the gate.
-  // Settings stays reachable so the connection can be fixed.
-  if (source === "live" && auth !== "ready" && location.pathname !== "/settings") return <Gate />;
+  // Settings and Config stay reachable so the connection and the config can be fixed.
+  if (source === "live" && auth !== "ready" && location.pathname !== "/settings" && location.pathname !== "/config") return <Gate />;
 
   return (
     <>
@@ -69,6 +70,7 @@ function Root() {
                 <Route path="/applications" element={<Applications />} />
                 <Route path="/constellation" element={<Constellation />} />
                 <Route path="/copilot" element={<Copilot />} />
+                <Route path="/config" element={<Config />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="*" element={<Cockpit />} />
               </Routes>

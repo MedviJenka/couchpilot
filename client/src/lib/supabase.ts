@@ -1,6 +1,17 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { runtime } from "./runtime";
-import { normalizeJob, type Application, type DataApi, type Dataset, type DecisionResult, type Job, type PipelineEvent, type Score } from "./types";
+import {
+  DEFAULT_COMPANY_CAP,
+  normalizeJob,
+  type Application,
+  type DataApi,
+  type Dataset,
+  type DecisionResult,
+  type Job,
+  type PipelineEvent,
+  type Policy,
+  type Score,
+} from "./types";
 
 /**
  * DB_MODE=remote: the dashboard reads the Supabase project directly from the browser with the publishable key and the
@@ -89,7 +100,7 @@ async function fetchAll<T>(sb: SupabaseClient, table: Table, columns: string, or
 }
 
 async function loadDataset(sb: SupabaseClient, eventLimit = 1500): Promise<Dataset> {
-  const [jobs, scores, applications, events] = await Promise.all([
+  const [jobs, scores, applications, events, policy] = await Promise.all([
     fetchAll<Job>(sb, "jobs", JOB_COLUMNS, "id"),
     fetchAll<Score>(sb, "scores", SCORE_COLUMNS, "job_id"),
     fetchAll<Application>(sb, "applications", APP_COLUMNS, "id"),
@@ -102,11 +113,24 @@ async function loadDataset(sb: SupabaseClient, eventLimit = 1500): Promise<Datas
         if (r.error) throw new Error(`events: ${r.error.message}`);
         return ((r.data ?? []) as unknown as PipelineEvent[]).reverse();
       }),
+    loadPolicy(sb),
   ]);
-  return { jobs: jobs.map(normalizeJob), scores, applications, events };
+  return { jobs: jobs.map(normalizeJob), scores, applications, events, policy };
 }
 
-async function loadJobsById(sb: SupabaseClient, ids: number[]): Promise<Omit<Dataset, "events">> {
+/** couchpilot_policy() mirrors config/profile.yaml limits; databases from before that migration lack it. */
+async function loadPolicy(sb: SupabaseClient): Promise<Policy> {
+  const r = await sb.rpc("couchpilot_policy");
+  if (r.error) {
+    // PGRST202: function not in the schema cache; 42883: undefined function.
+    if (r.error.code === "PGRST202" || r.error.code === "42883") return { max_apps_per_company_30d: DEFAULT_COMPANY_CAP };
+    throw new Error(`policy: ${r.error.message}`);
+  }
+  const cap = Number((r.data as Partial<Policy> | null)?.max_apps_per_company_30d);
+  return { max_apps_per_company_30d: Number.isInteger(cap) && cap >= 0 ? cap : DEFAULT_COMPANY_CAP };
+}
+
+async function loadJobsById(sb: SupabaseClient, ids: number[]): Promise<Omit<Dataset, "events" | "policy">> {
   const [jobs, scores, applications] = await Promise.all([
     sb.from("jobs").select(JOB_COLUMNS).in("id", ids),
     sb.from("scores").select(SCORE_COLUMNS).in("job_id", ids),
@@ -146,7 +170,7 @@ export function supabaseApi(sb: SupabaseClient): DataApi {
 export interface WhoAmI {
   user_id: string | null;
   email: string | null;
-  /** Signed in as the owner (USER_EMAIL, set with `jobhunter db set-owner`). */
+  /** Signed in as the owner (USER_EMAIL, set with `couchpilot db set-owner`). */
   owner: boolean;
   /** Whether any owner is set yet. */
   owner_set: boolean;

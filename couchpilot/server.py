@@ -1,4 +1,4 @@
-"""`jobhunter serve`: the Couchpilot dashboard on this machine, at http://127.0.0.1:<port>.
+"""`couchpilot serve`: the Couchpilot dashboard on this machine, at http://127.0.0.1:<port>.
 
 Serves the built dashboard (client/dist) and /couchpilot.json, the runtime config the page reads first
 ({mode, email} plus the public Supabase URL and publishable key in remote mode).
@@ -10,6 +10,10 @@ DB_MODE=local adds a small JSON API over the local SQLite file:
   GET  /api/events?after=<id>        events newer than <id> (the page polls this; there is no Realtime locally)
   POST /api/jobs/<id>/decision       {"decision": "approve" | "reject" | "restore"}, the rules in decisions.py
   POST /couchpilot/env               {"supabaseUrl", "supabaseKey"}: writes those two keys to .env (envfile.py)
+
+Either mode (both are files on this machine, so not in the static Docker image):
+  GET  /couchpilot/config            config/{profile,roles,exclusions,answers}.yaml: text, parsed values, version
+  POST /couchpilot/config            {"name", "version", "text" | "data"}: validated and written (configfile.py)
 
 DB_MODE=remote serves only the page: the browser reads Supabase itself, signed in as USER_EMAIL.
 
@@ -24,13 +28,14 @@ import json
 import logging
 import os
 import re
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import db, decisions, envfile
-from .config import ROOT, ConfigError, DbMode, Settings, user_email
+from . import config, configfile, db, decisions, envfile, policy, supabase_cli
+from .config import CONFIG_DIR, ROOT, ConfigError, DbMode, Settings, load_settings, user_email
 
 log = logging.getLogger(__name__)
 
@@ -47,11 +52,28 @@ APP_COLUMNS = "id, job_id, status, company_norm, cv_variant, evidence, note, cre
 EVENT_COLUMNS = "id, ts, job_id, event, detail"
 
 # Same policy as client/nginx.conf. Python's mimetypes reads the Windows registry, which can call .js text/plain.
-CSP = (
+CSP_TEMPLATE = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
-    "font-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.anthropic.com; "
+    "font-src 'self' data:; connect-src 'self' {supabase}https://api.anthropic.com; "
     "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 )
+SETTINGS_FILES = ("profile.yaml", "roles.yaml", "exclusions.yaml")
+
+
+def csp(mode: DbMode) -> str:
+    """connect-src names only the project in SUPABASE_URL (remote), never every *.supabase.co project."""
+    supabase = ""
+    if mode == "remote":
+        url = urlsplit(os.environ.get("SUPABASE_URL", "").strip())
+        try:
+            host = url.hostname if url.scheme == "https" and url.port is None else None
+        except ValueError:
+            host = None
+        if host and re.fullmatch(r"[a-z0-9.-]+", host):
+            supabase = f"https://{host} wss://{host} "
+    return CSP_TEMPLATE.format(supabase=supabase)
+
+
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -98,13 +120,14 @@ def _rows(conn, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
-def dataset(conn, events: int = 1500) -> dict[str, Any]:
+def dataset(conn, settings: Settings, events: int = 1500) -> dict[str, Any]:
     latest = _rows(conn, f"SELECT {EVENT_COLUMNS} FROM events ORDER BY id DESC LIMIT ?", (events,))
     return {
         "jobs": _rows(conn, f"SELECT {JOB_COLUMNS} FROM jobs ORDER BY id"),
         "scores": _rows(conn, f"SELECT {SCORE_COLUMNS} FROM scores ORDER BY job_id"),
         "applications": _rows(conn, f"SELECT {APP_COLUMNS} FROM applications ORDER BY id"),
         "events": latest[::-1],
+        "policy": {"max_apps_per_company_30d": settings.limits["max_apps_per_company_30d"]},
     }
 
 
@@ -148,15 +171,42 @@ class CouchpilotServer(ThreadingHTTPServer):
 
     def __init__(
         self, port: int, *, mode: DbMode, db_path: Path | None, dist: Path, runtime: dict, settings: Settings,
-        env_path: Path = ROOT / ".env",
+        env_path: Path = ROOT / ".env", config_dir: Path = CONFIG_DIR,
     ):
         self.mode = mode
         self.env_path = env_path
+        self.config_dir = config_dir
         self.db_path = db_path
         self.dist = dist.resolve()
         self.runtime = runtime
-        self.settings = settings
+        self._settings = settings
+        self._settings_lock = threading.Lock()
+        self._settings_stamp = self._config_stamp()
         super().__init__(("127.0.0.1", port), Handler)
+
+    def _config_stamp(self) -> tuple[int | None, ...]:
+        stamps = []
+        for name in SETTINGS_FILES:
+            try:
+                stamps.append((self.config_dir / name).stat().st_mtime_ns)
+            except OSError:
+                stamps.append(None)
+        return tuple(stamps)
+
+    @property
+    def settings(self) -> Settings:
+        """Reloaded whenever a config/*.yaml changed (Config page or a hand edit), so approvals never use stale
+        exclusions or caps. While a file is missing or invalid, the previous settings stay."""
+        with self._settings_lock:
+            stamp = self._config_stamp()
+            if stamp != self._settings_stamp:
+                self._settings_stamp = stamp
+                config.settings.cache_clear()
+                try:
+                    self._settings = load_settings(self.config_dir, self._settings.root)
+                except ConfigError as e:
+                    log.warning("config not reloaded, keeping the previous settings: %s", e)
+            return self._settings
 
     def open(self):
         if self.db_path is None:
@@ -193,6 +243,8 @@ class Handler(BaseHTTPRequestHandler):
                 if method != "POST":
                     raise ApiError(405, "Method not allowed")
                 self._save_env()
+            elif url.path == "/couchpilot/config":
+                self._config(method)
             elif url.path.startswith("/api/"):
                 if self.server.mode != "local":
                     raise ApiError(404, "No local API: DB_MODE=remote, the page reads Supabase")
@@ -209,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(e.status, {"error": e.message})
         except Exception:
             log.exception("%s %s failed", method, self.path)
-            self._json(500, {"error": "Internal error; see the jobhunter serve console."})
+            self._json(500, {"error": "Internal error; see the couchpilot serve console."})
 
     def _api(self, method: str, path: str, q: dict[str, list[str]]) -> None:
         def one(key: str) -> str | None:
@@ -236,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
         conn = self.server.open()
         try:
             if path == "/api/dataset":
-                body: Any = dataset(conn, _int(one("events"), 1500, 1, 5000))
+                body: Any = dataset(conn, self.server.settings, _int(one("events"), 1500, 1, 5000))
             elif path == "/api/jobs":
                 ids = [int(x) for x in (one("ids") or "").split(",") if x.strip().isdigit()][:500]
                 if not ids:
@@ -266,7 +318,40 @@ class Handler(BaseHTTPRequestHandler):
         self.server.runtime = runtime_config(self.server.mode)
         self._json(200, {"saved": True, "runtime": self.server.runtime})
 
-    def _json_body(self) -> dict[str, Any]:
+    def _config(self, method: str) -> None:
+        """The Config page: read every config/*.yaml, or validate and write one (configfile.py)."""
+        cfg_dir = self.server.config_dir
+        if method == "GET":
+            self._json(200, {"files": configfile.read_all(cfg_dir)})
+            return
+        if method != "POST":
+            raise ApiError(405, "Method not allowed")
+        body = self._json_body(max_bytes=configfile.MAX_BYTES * 2)
+        try:
+            saved = configfile.save(
+                cfg_dir, str(body.get("name")), body.get("version"), text=body.get("text"), data=body.get("data")
+            )
+        except configfile.ConfigInputError as e:
+            self._json(400, {"error": e.problems[0], "problems": e.problems})
+            return
+        except configfile.ConfigConflict as e:
+            raise ApiError(409, str(e)) from None
+        response: dict[str, Any] = {"saved": True, "file": saved}
+        settings = self.server.settings  # picks up the new file through its mtime
+        if self.server.mode == "remote" and str(body.get("name")).removesuffix(".yaml") in ("profile", "exclusions"):
+            # The dashboard's remote approvals read the cap and exclusions from couchpilot.policy.
+            try:
+                conn = supabase_cli.connect_app()  # the Supabase CLI login; no password
+                try:
+                    policy.push(conn, settings)
+                finally:
+                    conn.close()
+            except Exception as e:
+                log.exception("policy push to Supabase failed")
+                response["warning"] = f"Saved, but the Supabase policy was not updated ({type(e).__name__}); save again."
+        self._json(200, response)
+
+    def _json_body(self, max_bytes: int = 4096) -> dict[str, Any]:
         """Writes come only from this dashboard: JSON content type (a cross-site form cannot send it without a CORS
         preflight, which this server never grants) and, when the browser says, a loopback same-site origin."""
         origin = self.headers.get("Origin")
@@ -277,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
         if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
             raise ApiError(415, "Send JSON")
         length = _int(self.headers.get("Content-Length"), 0, 0, 1 << 20)
-        if length > 4096:
+        if length > max_bytes:
             raise ApiError(413, "Body too large")
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
@@ -311,7 +396,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", csp(self.server.mode))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")

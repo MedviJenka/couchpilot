@@ -1,4 +1,4 @@
-import { Bot, Briefcase, LayoutDashboard, Layers, Orbit, Send, Settings, type LucideIcon } from "lucide-react";
+import { Bot, Briefcase, FileCog, LayoutDashboard, Layers, Orbit, Send, Settings, type LucideIcon } from "lucide-react";
 import { useCallback } from "react";
 import { useSearchParams } from "react-router";
 
@@ -16,6 +16,7 @@ export const NAV: NavItem[] = [
   { to: "/applications", label: "Applications", icon: Send, blurb: "Sent CVs, caps and to-dos" },
   { to: "/constellation", label: "Constellation", icon: Orbit, blurb: "Companies × role families graph" },
   { to: "/copilot", label: "Copilot", icon: Bot, blurb: "Ask Claude about your pipeline" },
+  { to: "/config", label: "Config", icon: FileCog, blurb: "Edit config/*.yaml: profile, roles, exclusions, answers" },
   { to: "/settings", label: "Settings", icon: Settings, blurb: "Connection, Claude key, thresholds" },
 ];
 

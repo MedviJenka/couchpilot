@@ -3,7 +3,7 @@
   "license": "MIT",
   "private": true,
   "version": "0.1.0",
-  "description": "Couchpilot: a live web cockpit for the jobhunter pipeline (Supabase) with a bring-your-own-key Claude copilot",
+  "description": "Couchpilot: a live web cockpit for the Couchpilot job pipeline (Supabase) with a bring-your-own-key Claude copilot",
   "type": "module",
   "scripts": {
     "dev": "vite",

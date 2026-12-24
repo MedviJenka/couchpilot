@@ -16,9 +16,9 @@ export function SetupSteps() {
       <summary className="cursor-pointer font-medium text-ink">One-time database setup (remote mode)</summary>
       <ol className="mt-2 list-decimal space-y-2 pl-5 leading-relaxed">
         <li>
-          Create the tables and make <code>USER_EMAIL</code> from <code>.env</code> the owner, the only account that can open the cockpit. It uses <code>SUPABASE_ACCESS_TOKEN</code> from
-          <code>.env</code> (Supabase → Account → Access Tokens):
-          <Cmd text="uv run jobhunter db setup" />
+          Create the tables and make <code>USER_EMAIL</code> from <code>.env</code> the owner, the only account that can open the cockpit. It signs in through the Supabase CLI
+          (<code>supabase login</code> and <code>supabase link</code> once; no password):
+          <Cmd text="uv run couchpilot db setup" />
         </li>
         <li>
           Auth → URL Configuration: add this site's address ({typeof window !== "undefined" ? window.location.origin : ""}) to the redirect URLs so magic links and Google sign-in come back here.

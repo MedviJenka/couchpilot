@@ -9,13 +9,13 @@ import { setPrefs, usePrefs } from "../lib/prefs";
 import { runtime, type DbMode } from "../lib/runtime";
 import { getSupabase, supabaseApi, whoAmI } from "../lib/supabase";
 import { toast } from "../lib/toast";
-import type { DataApi, Dataset, Decision, JobRow, JobState, PipelineEvent } from "../lib/types";
+import { DEFAULT_COMPANY_CAP, type DataApi, type Dataset, type Decision, type JobRow, type JobState, type PipelineEvent } from "../lib/types";
 
 /**
  * One provider for "where does the data come from and is it fresh":
  *   demo  - built-in fictional dataset (nothing configured, or the viewer chose it)
  *   live  - DB_MODE=remote: the Supabase project, read as the owner (USER_EMAIL); kept fresh by Realtime on public.events
- *           DB_MODE=local:  `jobhunter serve` over the local SQLite file; kept fresh by polling its events
+ *           DB_MODE=local:  `couchpilot serve` over the local SQLite file; kept fresh by polling its events
  */
 export type Source = "demo" | "live";
 export type AuthStatus = "loading" | "unconfigured" | "signed_out" | "not_owner" | "no_owner" | "needs_migration" | "ready" | "error";
@@ -36,6 +36,10 @@ interface StoreValue {
   lastSync: number | null;
   loading: boolean;
   data: Dataset | null;
+  /** Applications per company per 30 days, from config/profile.yaml limits (via the active store). */
+  companyCap: number;
+  /** Changes whenever the data source or the signed-in session changes: per-session UI state keys on it. */
+  session: number;
   rows: JobRow[];
   byId: Map<number, JobRow>;
   thresholds: Thresholds;
@@ -61,7 +65,7 @@ export function useStore(): StoreValue {
 
 const DECISION_TARGET: Record<Decision, JobState> = { approve: "approved", reject: "rejected", restore: "scored" };
 const POLL_MS = 5 * 60_000; // remote: backstop for Realtime
-const LOCAL_POLL_MS = 4_000; // local: new events from `jobhunter serve`
+const LOCAL_POLL_MS = 4_000; // local: new events from `couchpilot serve`
 
 function nowIso(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, "+00:00");
@@ -84,6 +88,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [lastSync, setLastSync] = useState<number | null>(null);
   const [fresh, setFresh] = useState<Set<number>>(new Set());
   const [pending, setPending] = useState<Set<number>>(new Set());
+  const [sessionGen, setSessionGen] = useState(0);
   const dataRef = useRef<Dataset | null>(null);
   dataRef.current = data;
   const lastSyncRef = useRef<number | null>(null);
@@ -121,7 +126,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [sb, mode]);
 
-  // ---- ownership (remote): only USER_EMAIL, set with `jobhunter db set-owner`, may read --------------------------
+  // ---- ownership (remote): only USER_EMAIL, set with `couchpilot db set-owner`, may read --------------------------
   const userId = session?.user.id ?? null;
   useEffect(() => {
     if (!sb || !userId) return;
@@ -143,12 +148,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   // ---- loading -----------------------------------------------------------------------------------------------------
   const lastEventId = useRef(0);
+  // Bumped by every load and every source / session change: a response that lands after a newer one started, after a
+  // switch to demo, or after sign-out is dropped instead of overwriting the current data.
+  const epoch = useRef(0);
+  // Bumped only on source / session change: queued live updates from before it never touch the new data.
+  const sessionEpoch = useRef(0);
   const loadLive = useCallback(
     async (quiet = false) => {
       if (!api) return;
+      const mine = ++epoch.current;
       if (!quiet) setSync((s) => (s === "live" ? s : "loading"));
       try {
         const ds = await api.loadDataset();
+        if (mine !== epoch.current) return;
         lastEventId.current = Math.max(lastEventId.current, ds.events.at(-1)?.id ?? 0);
         setData(ds);
         setLastSync(Date.now());
@@ -156,6 +168,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setSync((s) => (s === "loading" || s === "error" || s === "idle" ? "polling" : s));
         if (mode === "local") setAuth("ready");
       } catch (e) {
+        if (mine !== epoch.current) return;
         const message = e instanceof Error ? e.message : String(e);
         setSyncError(message);
         setSync("error");
@@ -168,7 +181,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [api, mode],
   );
 
+  // Source switch: never let one source's data (or in-flight loads) show under the other.
   useEffect(() => {
+    epoch.current++;
+    sessionEpoch.current++;
+    setSessionGen((g) => g + 1);
+    lastEventId.current = 0;
     if (source === "demo") {
       setData(buildDemoDataset());
       setLastSync(Date.now());
@@ -176,11 +194,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setSyncError(null);
       return;
     }
-    if (mode === "local") {
-      if (auth === "loading") void loadLive(); // its result sets auth to ready or error
-      return;
-    }
+    setData(null);
+    setSync("idle");
+    if (mode === "local") void loadLive(); // its result sets auth to ready or error
+  }, [source, mode, loadLive]);
+
+  // Remote: load once the owner is confirmed; drop the data whenever that stops being true.
+  useEffect(() => {
+    if (mode === "local" || source !== "live") return;
     if (auth !== "ready") {
+      epoch.current++;
+      sessionEpoch.current++;
       setData(null);
       return;
     }
@@ -196,16 +220,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const batch = queued.current;
     queued.current = { ids: new Set(), events: [], full: false };
     if (!api) return;
+    const mine = sessionEpoch.current;
     if (batch.full) {
       await loadLive(true);
     } else if (batch.ids.size) {
       try {
         const part = await api.loadJobsById([...batch.ids]);
+        if (mine !== sessionEpoch.current) return;
         setData((prev) => (prev ? mergePartial(prev, part, batch.ids) : prev));
       } catch (e) {
         setSyncError(e instanceof Error ? e.message : String(e));
       }
     }
+    if (mine !== sessionEpoch.current) return;
     setData((prev) => (prev ? { ...prev, events: mergeEvents(prev.events, batch.events) } : prev));
     setLastSync(Date.now());
     markFresh(batch.ids);
@@ -247,7 +274,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [sb, source, auth, enqueue]);
 
-  // Local: ask `jobhunter serve` for events newer than the last one seen.
+  // Local: ask `couchpilot serve` for events newer than the last one seen.
   useEffect(() => {
     if (mode !== "local" || source !== "live" || auth !== "ready") return;
     let alive = true;
@@ -337,10 +364,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     await loadLive();
   }, [source, loadLive]);
 
+  const pendingRef = useRef(new Set<number>());
   const decide = useCallback(
     async (id: number, decision: Decision, opts?: { silent?: boolean }): Promise<boolean> => {
       const row = rowsRef.current.get(id);
       if (!row) return false;
+      // A second decision before the first settles (double click, swipe + button) would race it and roll back over it.
+      if (pendingRef.current.has(id)) return false;
       const allowed = decision === "approve" ? canApprove(row) : decision === "reject" ? canReject(row) : canRestore(row);
       if (!allowed) {
         toast({ tone: "warning", title: `#${id} cannot be ${decision === "reject" ? "skipped" : decision + "d"} from ${STATES[row.state].label}` });
@@ -354,6 +384,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           prev ? { ...prev, jobs: prev.jobs.map((j) => (j.id === id ? { ...j, state, state_reason, updated_at } : j)) } : prev,
         );
 
+      pendingRef.current.add(id);
       setPending((p) => new Set(p).add(id));
       applyLocal(target, reason, nowIso()); // optimistic
       try {
@@ -385,6 +416,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         toast({ tone: "critical", title: `Could not update #${id}`, body: e instanceof Error ? e.message : String(e), ttl: 8000 });
         return false;
       } finally {
+        pendingRef.current.delete(id);
         setPending((p) => {
           const n = new Set(p);
           n.delete(id);
@@ -444,6 +476,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     if (sb) await sb.auth.signOut();
     setPrefs({ demo: false }); // signing out always lands on the sign-in gate, never back in the demo
+    epoch.current++;
+    sessionEpoch.current++;
+    setSessionGen((g) => g + 1);
     setData(null);
   }, [sb]);
 
@@ -461,6 +496,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     lastSync,
     loading: !data && (source === "demo" || auth === "ready" || auth === "loading"),
     data,
+    companyCap: data?.policy.max_apps_per_company_30d ?? DEFAULT_COMPANY_CAP,
+    session: sessionGen,
     rows,
     byId,
     thresholds,
@@ -479,7 +516,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 }
 
 // ---- merging -----------------------------------------------------------------------------------------------------------
-function mergePartial(prev: Dataset, part: Omit<Dataset, "events">, ids: Set<number>): Dataset {
+function mergePartial(prev: Dataset, part: Omit<Dataset, "events" | "policy">, ids: Set<number>): Dataset {
   const jobs = new Map(prev.jobs.map((j) => [j.id, j]));
   for (const j of part.jobs) jobs.set(j.id, j);
   const scores = prev.scores.filter((s) => !ids.has(s.job_id)).concat(part.scores);

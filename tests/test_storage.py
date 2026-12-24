@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from jobhunter import db
-from jobhunter.filters import Filters
-from jobhunter.models import RawJob
-from jobhunter.pipeline import DiscoverReport, upsert
+from couchpilot import db
+from couchpilot.filters import Filters
+from couchpilot.models import RawJob
+from couchpilot.pipeline import DiscoverReport, upsert
 
 
 def _add(conn, settings, url, title="DevOps Engineer", known=None, seen=None):
@@ -55,7 +55,7 @@ def test_pg_helpers():
 
 
 def test_slash_titles_dedupe():
-    from jobhunter.text import normalize_title
+    from couchpilot.text import normalize_title
 
     assert normalize_title("QA / E2E engineer") == normalize_title("QA E2E Engineer") == "qa e2e engineer"
     assert normalize_title("C++ / C# Developer") == "c++ c# developer"

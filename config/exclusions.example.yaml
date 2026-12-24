@@ -1,5 +1,5 @@
 # Companies the pipeline must never apply to (e.g. your current or former employers).
-# `uv run jobhunter init` copies this to config/exclusions.yaml (git-ignored). Claude Code may not edit that file.
+# `uv run couchpilot init` copies this to config/exclusions.yaml (git-ignored). Claude Code may not edit that file.
 # Matching normalizes names (case, punctuation, suffixes like Ltd/Inc/Tech/Technologies) and then uses
 # exact match, prefix match (aliases of 5+ chars) or a fuzzy ratio of 90 or more.
 companies:

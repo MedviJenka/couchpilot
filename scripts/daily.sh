@@ -11,7 +11,7 @@ mkdir -p data/logs
 log="data/logs/job-scan-$(date +%Y-%m-%d).log"
 echo "=== $(date +%Y-%m-%dT%H:%M:%S) start ===" >> "$log"
 # Tool permissions come from .claude/settings.json (allowlist). Anything else is denied in headless mode.
-claude -p "/job:scan now --apply" >> "$log" 2>&1
+claude -p "/cpilot:scan now --apply" >> "$log" 2>&1
 status=$?
 echo "=== $(date +%Y-%m-%dT%H:%M:%S) exit $status ===" >> "$log"
 exit $status

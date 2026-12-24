@@ -1,5 +1,5 @@
 # Candidate profile and pipeline settings.
-# `uv run jobhunter init` copies this to config/profile.yaml (git-ignored) and fills in the basics.
+# `uv run couchpilot init` copies this to config/profile.yaml (git-ignored) and fills in the basics.
 
 candidate:
   full_name: Alex Example
@@ -16,7 +16,8 @@ github:
   # so phrases like "market trends" are allowed. Every other private repo name is blocked.
   leak_check_ignore: []
 
-# Supabase, only for DB_MODE=remote (no secrets here; the password is SUPABASE_DB_PASSWORD in .env).
+# Supabase, only for DB_MODE=remote. There is no database password anywhere: the CLI signs in through the Supabase
+# CLI (`supabase login`), and `supabase link` saves the pooler URL, so this can stay null.
 database:
   pooler_url: null   # e.g. postgresql://postgres.<project-ref>@aws-0-<region>.pooler.supabase.com:5432/postgres
 
@@ -39,6 +40,16 @@ sources:
   #  - {name: Example Co, lever: exampleco}
   http_workers: 6
   user_agent: "couchpilot/0.1 (personal job search)"
+  # Facebook job groups, read by /cpilot:facebook in your own Chrome through Browser MCP (read only, plus joining
+  # job groups). Names as Facebook shows them, or {name: ..., url: https://www.facebook.com/groups/...}.
+  facebook:
+    groups:                   # Israel: three big tech-job groups. Elsewhere: [] or your own.
+      - "דרושים - משרות בדיקות תוכנה - QA"
+      - "דרושים מפתחים ומתכנתים - משרות פיתוח"
+      - "דרושים מתכנתים ואנשי פיתוח"
+    join_new_groups: true     # may join more job groups it finds (limits.facebook_group_joins_per_day, 3 at most)
+    search_terms: []          # extra group searches, e.g. ["דרושים QA", "משרות DevOps"]
+    post_max_age_days: 14     # older posts are skipped; Facebook jobs not seen again for this long are closed
 
 limits:
   linkedin_page_views_per_run: 40
@@ -46,20 +57,22 @@ limits:
   score_batch_per_run: 40
   apply_per_run: 15
   max_apps_per_company_30d: 2
+  facebook_page_views_per_day: 30    # /cpilot:facebook, at least 8 s apart
+  facebook_group_joins_per_day: 3
   dedup_days: 30
   close_after_unseen_days: 3
 
 scoring:
   digest_min: 60
   strong_min: 80
-  # Your own rules for Claude's 0-100 fit score, read by /job:scan: location, seniority, deal-breakers.
+  # Your own rules for Claude's 0-100 fit score, read by /cpilot:scan: location, seniority, deal-breakers.
   preferences:
     - Remote, or hybrid near my home city, scores well. Onsite five days a week far from home scores lower.
     - Fully remote jobs open to my country are fine. Jobs that require a work permit or residency I don't have do not fit.
 
-# Jobs scoring at or above min_fit are approved and submitted by `/job:scan now --apply` without waiting for you.
+# Jobs scoring at or above min_fit are approved and submitted by `/cpilot:scan now --apply` without waiting for you.
 # Off by default: turn it on only after a few runs where you approved jobs by hand and agreed with the scores.
-# LinkedIn Easy Apply jobs are never auto-approved. Everything below min_fit waits in the digest.
+# LinkedIn Easy Apply and Facebook jobs are never auto-approved. Everything below min_fit waits in the digest.
 auto_apply:
   enabled: false
   min_fit: 85
@@ -73,4 +86,4 @@ location:
   preferred_places: []       # places that get a small pre-rank bonus, e.g. [Haifa, Yokneam]
   # Remote jobs abroad are kept when their location names one of these regions: worldwide, usa, europe ([] = none).
   remote_regions: [worldwide]
-  linkedin_geo_urn: null     # LinkedIn geoUrn for /message-recruiters; the israel preset uses 101620260
+  linkedin_geo_urn: null     # LinkedIn geoUrn for /cpilot:message-recruiters; the israel preset uses 101620260

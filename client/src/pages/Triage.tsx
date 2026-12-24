@@ -15,7 +15,7 @@ type Mode = "deck" | "list";
 type Sort = "fit" | "newest";
 
 export default function Triage() {
-  const { rows, thresholds, decide, source } = useStore();
+  const { rows, thresholds, decide, source, companyCap } = useStore();
   const drawer = useJobDrawer();
   const [mode, setMode] = useState<Mode>("deck");
   const [sort, setSort] = useState<Sort>("fit");
@@ -24,7 +24,7 @@ export default function Triage() {
   const [dir, setDir] = useState(1);
   const [history, setHistory] = useState<{ id: number; decision: "approve" | "reject" }[]>([]);
 
-  const caps = useMemo(() => new Map(companyCaps(rows).map((c) => [c.norm, c])), [rows]);
+  const caps = useMemo(() => new Map(companyCaps(rows, companyCap).map((c) => [c.norm, c])), [rows, companyCap]);
   const families = useMemo(() => familiesIn(rows.map((r) => r.score?.role_family ?? r.role_family)), [rows]);
   const sentKeys = useMemo(() => new Set(rows.filter((r) => r.sentAt).map((r) => `${r.company_norm}|${r.title_norm}`)), [rows]);
 
@@ -39,11 +39,11 @@ export default function Triage() {
   const blocked = useCallback(
     (r: JobRow): string | null => {
       const c = caps.get(r.company_norm);
-      if (c && c.used + c.approved >= 2) return `${r.company} already has 2 approved/applied in 30 days`;
+      if (c && c.used + c.approved >= companyCap) return `${r.company} already has ${c.used + c.approved} approved/applied in 30 days (cap ${companyCap})`;
       if (sentKeys.has(`${r.company_norm}|${r.title_norm}`)) return "A CV already went out for this role";
       return null;
     },
-    [caps, sentKeys],
+    [caps, sentKeys, companyCap],
   );
 
   const act = useCallback(
@@ -77,7 +77,8 @@ export default function Triage() {
   useEffect(() => {
     if (mode !== "deck") return;
     const onKey = (e: KeyboardEvent) => {
-      if (drawer.openId !== null || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
+      // A held key auto-repeats: without this, holding ArrowRight approves job after job.
+      if (e.repeat || drawer.openId !== null || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
       if (e.key === "ArrowRight" && top) void act(top, "approve");
       else if (e.key === "ArrowLeft" && top) void act(top, "reject");
       else if ((e.key === "ArrowUp" || e.key === " ") && top) {
@@ -99,7 +100,7 @@ export default function Triage() {
         title="Your call, from the couch"
         subtitle={
           <>
-            Swipe right to approve (then <code className="rounded bg-elev-2 px-1 text-[12.5px]">/job-apply</code> submits it), left to skip. Nothing is sent from here.
+            Swipe right to approve (then <code className="rounded bg-elev-2 px-1 text-[12.5px]">/cpilot:apply</code> submits it), left to skip. Nothing is sent from here.
             {source === "demo" && " Demo mode: decisions are not saved."}
           </>
         }
@@ -176,7 +177,7 @@ export default function Triage() {
               </p>
             </div>
             <div className="card p-5 text-[12.5px] leading-relaxed text-ink-3">
-              Approval follows the same rules as <code className="text-ink-2">jobhunter approve</code>: at most 2 per company in 30 days, never a role whose CV was already sent.
+              Approval follows the same rules as <code className="text-ink-2">couchpilot approve</code>: at most {companyCap} per company in 30 days, never a role whose CV was already sent.
               Jobs at fit ≥ {thresholds.autoMin} are usually auto-approved before they reach you.
             </div>
           </aside>

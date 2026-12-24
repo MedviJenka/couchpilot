@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from jobhunter.filters import Filters, normalize_company
-from jobhunter.models import RawJob, State
+from couchpilot.filters import Filters, normalize_company
+from couchpilot.models import RawJob, State
 
 
 @pytest.fixture(scope="module")

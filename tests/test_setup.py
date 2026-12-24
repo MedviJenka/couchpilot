@@ -1,4 +1,4 @@
-"""`jobhunter init` / `doctor` and the example configs."""
+"""`couchpilot init` / `doctor` and the example configs."""
 
 from __future__ import annotations
 
@@ -7,13 +7,14 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
+import httpx
 import pytest
 import yaml
 
-from jobhunter import config, setup
-from jobhunter.config import ROOT, ConfigError, load_settings
-from jobhunter.filters import Filters
-from jobhunter.sources import ats
+from couchpilot import config, setup
+from couchpilot.config import ROOT, ConfigError, load_settings
+from couchpilot.filters import Filters
+from couchpilot.sources import ats
 
 ME = setup.Identity(full_name="Dana Tester", phone="+49 30 1234567", city="Berlin", country="Germany",
                     country_code="de", github_user="dana-t", email="dana@example.com")
@@ -47,6 +48,8 @@ def test_init_for_another_country(fresh):
     loc = profile["location"]
     assert (loc["country"], loc["country_codes"], loc["preset"], loc["preferred_places"]) == ("Germany", ["DE"], None, ["Berlin"])
     assert profile["sources"]["techmap"]["enabled"] is False
+    assert profile["sources"]["facebook"]["groups"] == []  # the example's groups are Israeli
+    assert profile["sources"]["facebook"]["join_new_groups"] is True
     rx, codes = ats.locale_from(loc)
     assert rx.search("Remote, Germany") and not rx.search("Tel Aviv") and codes == ("DE",)
     answers = yaml.safe_load((fresh / "config" / "answers.yaml").read_text(encoding="utf-8"))
@@ -54,8 +57,9 @@ def test_init_for_another_country(fresh):
     assert answers["links"]["github"] == "https://github.com/dana-t"
     env = (fresh / ".env").read_text(encoding="utf-8")
     assert "USER_EMAIL=dana@example.com" in env and "DB_MODE=local" in env
-    mcp = json.loads((fresh / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["playwright"]
-    assert (fresh / ".browser-profile").as_posix() in mcp["args"]
+    servers = json.loads((fresh / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert (fresh / ".browser-profile").as_posix() in servers["playwright"]["args"]
+    assert setup.BROWSER_MCP in servers["browsermcp"]["args"]  # pinned, like Playwright MCP
     assert (fresh / "cvs").is_dir() and (fresh / "data").is_dir()
 
 
@@ -63,6 +67,7 @@ def test_init_for_israel_keeps_techmap(fresh):
     setup.init(fresh, replace(ME, country="Israel", country_code="IL", city="Haifa"))
     profile = yaml.safe_load((fresh / "config" / "profile.yaml").read_text(encoding="utf-8"))
     assert profile["location"]["preset"] == "israel" and profile["sources"]["techmap"]["enabled"] is True
+    assert len(profile["sources"]["facebook"]["groups"]) == 3
 
 
 def test_init_never_overwrites(fresh):
@@ -79,11 +84,14 @@ def test_mcp_config_per_os(tmp_path):
     nix = setup.mcp_config(tmp_path, windows=False)["mcpServers"]["playwright"]
     assert win["command"] == "cmd" and win["args"][:2] == ["/c", "npx"]
     assert nix["command"] == "npx" and nix["args"][0] == "-y"
+    browser = setup.mcp_config(tmp_path, windows=True)["mcpServers"]["browsermcp"]
+    assert browser["command"] == "cmd" and browser["args"] == ["/c", "npx", "-y", setup.BROWSER_MCP]
+    assert "@latest" not in setup.BROWSER_MCP
 
 
 def test_missing_config_is_an_error_not_empty_settings(tmp_path):
     (tmp_path / "profile.yaml").write_text("{}", encoding="utf-8")
-    with pytest.raises(ConfigError, match=r"roles\.yaml.*exclusions\.yaml.*jobhunter init"):
+    with pytest.raises(ConfigError, match=r"roles\.yaml.*exclusions\.yaml.*couchpilot init"):
         load_settings(tmp_path, tmp_path)
 
 
@@ -102,9 +110,66 @@ def test_doctor_on_a_fresh_install_names_what_is_missing(fresh, monkeypatch):
     setup.init(fresh, ME)
     monkeypatch.setattr(config, "ROOT", fresh)
     monkeypatch.setenv("USER_EMAIL", "dana@example.com")
-    monkeypatch.setenv("JOBHUNTER_DB", str(fresh / "data" / "jobs.db"))
+    monkeypatch.setenv("COUCHPILOT_DB", str(fresh / "data" / "jobs.db"))
     for key in ("DB_MODE", "SUPABASE_DB_URL", "SUPABASE_DB_PASSWORD"):
         monkeypatch.delenv(key, raising=False)
     missing = {c.item for c in setup.doctor(fresh) if c.status == "missing"} - {c.item for c in setup.check_tools()}
     # A new user still has to add a CV, build the profile and pick job boards (techmap is Israel only).
     assert missing == {"CV general", "data/profile.md", "job sources"}
+
+
+def test_mcp_config_blocks_the_local_dashboard(tmp_path, monkeypatch):
+    monkeypatch.setenv("COUCHPILOT_PORT", "9999")
+    args = setup.mcp_config(tmp_path, windows=False)["mcpServers"]["playwright"]["args"]
+    origins = args[args.index("--blocked-origins") + 1].split(";")
+    assert {"http://127.0.0.1:9999", "http://localhost:9999", "http://[::1]:9999", "http://localhost:5173"} <= set(origins)
+
+
+def test_doctor_warns_on_an_old_mcp_json(tmp_path):
+    path = tmp_path / ".mcp.json"
+    path.write_text('{"mcpServers": {}}', encoding="utf-8")
+    assert setup.check_mcp(path).status == "warn"
+    path.write_text(json.dumps(setup.mcp_config(tmp_path)), encoding="utf-8")
+    assert setup.check_mcp(path).status == "ok"
+
+
+@pytest.mark.parametrize(("auth", "status"), [
+    ({"disable_signup": False, "mailer_autoconfirm": True}, "missing"),
+    ({"disable_signup": False, "mailer_autoconfirm": False}, "ok"),
+    ({"disable_signup": True, "mailer_autoconfirm": True}, "ok"),
+    (None, "warn"),
+])
+def test_doctor_checks_supabase_auth(tmp_path, monkeypatch, auth, status):
+    seen = {}
+
+    def get(url, headers, timeout):
+        seen.update(url=url, apikey=headers["apikey"])
+        request = httpx.Request("GET", url)
+        if auth is None:
+            raise httpx.ConnectError("offline", request=request)
+        return httpx.Response(200, json=auth, request=request)
+
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setenv("SUPABASE_URL", "https://abc.supabase.example/")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_x")
+    checks = {c.item: c.status for c in setup.check_remote(tmp_path)}
+    assert seen == {"url": "https://abc.supabase.example/auth/v1/settings", "apikey": "sb_publishable_x"}
+    assert checks["Supabase Auth"] == status
+    assert checks["Supabase TLS"] == "warn"
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "supabase-ca.crt").write_text("x", encoding="utf-8")
+    assert {c.item: c.status for c in setup.check_remote(tmp_path)}["Supabase TLS"] == "ok"
+
+
+def test_doctor_warns_on_old_password_settings_and_a_missing_cli(tmp_path, monkeypatch):
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: (_ for _ in ()).throw(httpx.ConnectError("offline")))
+    monkeypatch.setenv("SUPABASE_URL", "https://abc.supabase.example")
+    monkeypatch.setenv("SUPABASE_DB_PASSWORD", "old")
+    checks = {c.item: (c.status, c.detail) for c in setup.check_remote(tmp_path)}
+    assert checks["old Supabase password settings"][0] == "warn"
+    assert "SUPABASE_DB_PASSWORD" in checks["old Supabase password settings"][1]
+    assert checks["supabase CLI"][0] == "missing" and "supabase login" in checks["supabase CLI"][1]
+    monkeypatch.setattr(setup.supabase_cli, "executable", lambda: "/usr/bin/supabase")
+    monkeypatch.delenv("SUPABASE_DB_PASSWORD")
+    checks = {c.item: c.status for c in setup.check_remote(tmp_path)}
+    assert checks["supabase CLI"] == "ok" and "old Supabase password settings" not in checks

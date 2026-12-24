@@ -1,4 +1,4 @@
-import type { Application, Dataset, Job, JobState, PipelineEvent, Score } from "./types";
+import { DEFAULT_COMPANY_CAP, type Application, type Dataset, type Job, type JobState, type PipelineEvent, type Score } from "./types";
 
 /**
  * Demo data: a fictional pipeline (made-up companies, generated text) shaped like the real one, so the dashboard can be
@@ -233,7 +233,7 @@ export function buildDemoDataset(): Dataset {
 
   events.sort((a, b) => a.ts.localeCompare(b.ts));
   events.forEach((e, i) => (e.id = i + 1));
-  return { jobs, scores, applications, events: events.slice(-1500) };
+  return { jobs, scores, applications, events: events.slice(-1500), policy: { max_apps_per_company_30d: DEFAULT_COMPANY_CAP } };
 }
 
 function baseJob(

@@ -7,6 +7,7 @@ import { cn, fmtDay, fmtNum, fmtWeekday, pct } from "../lib/format";
 import { familyColor, familyMeta, STATES, ZONE_COLOR, ZONE_LABEL, type Thresholds } from "../lib/meta";
 import type { JobState } from "../lib/types";
 import { Card, Segmented } from "./ui";
+import { useStore } from "../data/store";
 
 /* Charts follow the dataviz method: thin marks, hairline recessive grid, one axis per plot, color by job
    (categorical = role family identity, ordinal = fit zone / funnel stage, sequential = heatmap magnitude,
@@ -346,7 +347,8 @@ export function CompanyBars({ companies, onPick }: { companies: CompanyStat[]; o
   );
 }
 
-export function CapDots({ used, approved, cap = 2 }: { used: number; approved: number; cap?: number }) {
+export function CapDots({ used, approved }: { used: number; approved: number }) {
+  const cap = useStore().companyCap;
   return (
     <span className="inline-flex gap-1" title={`${used} sent + ${approved} approved of ${cap} per 30 days`}>
       {Array.from({ length: cap }, (_, i) => (
@@ -513,6 +515,7 @@ export function OutcomeBar({ counts }: { counts: { state: JobState; count: numbe
 
 // ---- cap meter ---------------------------------------------------------------------------------------------------------------
 export function CapList({ caps }: { caps: CapRow[] }) {
+  const cap = useStore().companyCap;
   if (!caps.length) return <p className="text-sm text-ink-3">No company has a CV sent in the last 30 days.</p>;
   return (
     <ul className="divide-y divide-line">
@@ -520,7 +523,7 @@ export function CapList({ caps }: { caps: CapRow[] }) {
         <li key={c.norm} className="flex items-center gap-3 py-2">
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{c.company}</span>
           <CapDots used={c.used} approved={c.approved} />
-          <span className="w-28 text-right text-[12px] text-ink-3">{c.freesOn ? `frees ${fmtDay(c.freesOn)}` : `${2 - c.used - c.approved} slot${2 - c.used - c.approved === 1 ? "" : "s"} left`}</span>
+          <span className="w-28 text-right text-[12px] text-ink-3">{c.freesOn ? `frees ${fmtDay(c.freesOn)}` : `${Math.max(0, cap - c.used - c.approved)} slot${cap - c.used - c.approved === 1 ? "" : "s"} left`}</span>
         </li>
       ))}
     </ul>

@@ -1,4 +1,4 @@
-"""Approve / reject / restore rules shared by `jobhunter approve` and the local Couchpilot dashboard.
+"""Approve / reject / restore rules shared by `couchpilot approve` and the local Couchpilot dashboard.
 
 The remote dashboard enforces the same rules in SQL: public.couchpilot_decide in
 supabase/migrations/20261208000000_couchpilot_dashboard.sql. Keep the two in step.
@@ -30,15 +30,16 @@ class DecisionError(ValueError):
 
 
 def approve_problem(conn, settings: Settings, row, filters: Filters | None = None) -> str | None:
-    """Why this job cannot be approved, or None if it can (the `jobhunter approve` rules)."""
+    """Why this job cannot be approved, or None if it can (the `couchpilot approve` rules)."""
     jid = row["id"]
-    cap = int(settings.limits.get("max_apps_per_company_30d", 2))
+    cap = settings.limits["max_apps_per_company_30d"]
     if State(row["state"]) not in REAPPROVABLE:
         return f"state is {row['state']}; cannot approve"
     if not conn.execute("SELECT 1 FROM scores WHERE job_id = ?", (jid,)).fetchone():
         return "not scored yet"
     if reason := (filters or Filters(settings)).excluded_company(row["company"]):
         return reason
+    db.lock_company(conn, row["company_norm"])
     if db.approved_or_applied_count(conn, row["company_norm"], 30) >= cap:
         return f"{row['company']} already has {cap} approved/applied in 30 days"
     if prev := db.already_sent(conn, jid, row["company_norm"], row["title_norm"]):
@@ -47,7 +48,7 @@ def approve_problem(conn, settings: Settings, row, filters: Filters | None = Non
 
 
 def decide(conn, settings: Settings, job_id: int, decision: str) -> dict[str, Any]:
-    """Apply one dashboard decision. Never marks anything applied: submitting stays with /job-apply."""
+    """Apply one dashboard decision. Never marks anything applied: submitting stays with /cpilot:apply."""
     row = db.get_job(conn, job_id)
     if row is None:
         raise LookupError(f"Unknown job #{job_id}")

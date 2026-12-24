@@ -14,7 +14,7 @@ import { usePrefs } from "../lib/prefs";
 import type { JobState } from "../lib/types";
 
 export default function Cockpit() {
-  const { rows, data, thresholds, loading, source } = useStore();
+  const { rows, data, thresholds, loading, source, companyCap } = useStore();
   const prefs = usePrefs();
   const [period, setPeriod] = useState<Period>(30);
   const [heat, setHeat] = useState<HeatMetric>("scored");
@@ -141,7 +141,7 @@ export default function Cockpit() {
           icon={<TriangleExclamationPoint className="size-4" />}
           label="Needs you by hand"
           value={k.attention}
-          sub={`${k.approvedQueue} approved, waiting for /job-apply · ${k.autoToday} auto-approved today`}
+          sub={`${k.approvedQueue} approved, waiting for /cpilot:apply · ${k.autoToday} auto-approved today`}
           tone={k.attention ? "warning" : undefined}
           to="/applications"
         />
@@ -213,7 +213,7 @@ export default function Cockpit() {
           className="xl:col-span-7"
           delay={0.35}
           title="Top companies"
-          subtitle={`Matches with fit ≥ ${thresholds.digestMin}, ${periodLabel}. Dots: CVs sent / approved of the 2-per-30-days cap.`}
+          subtitle={`Matches with fit ≥ ${thresholds.digestMin}, ${periodLabel}. Dots: CVs sent / approved of the ${companyCap}-per-30-days cap.`}
           table={{ columns: ["Company", "Matches", "Strong", "Best fit", "Sent 30d"], rows: companies.map((c) => [c.company, c.matches, c.strong, c.best, c.applied30]) }}
         >
           {companies.length ? (

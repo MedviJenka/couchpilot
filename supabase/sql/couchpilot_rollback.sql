@@ -9,6 +9,7 @@ BEGIN
 END $$;
 
 DROP FUNCTION IF EXISTS public.couchpilot_decide(BIGINT, TEXT);
+DROP FUNCTION IF EXISTS public.couchpilot_policy();
 DROP FUNCTION IF EXISTS public.couchpilot_whoami();
 
 DROP POLICY IF EXISTS couchpilot_owner_read ON public.jobs;
@@ -17,4 +18,6 @@ DROP POLICY IF EXISTS couchpilot_owner_read ON public.applications;
 DROP POLICY IF EXISTS couchpilot_owner_read ON public.events;
 REVOKE ALL ON public.jobs, public.scores, public.applications, public.events FROM authenticated;
 
-DROP SCHEMA IF EXISTS couchpilot CASCADE;  -- owner, is_owner(), owner_email(), set_owner(), iso_ts()
+-- Cascades to everything else in the schema: owner, policy, is_owner(), owner_email(), set_owner(), set_policy(),
+-- iso_ts(), indel_ratio(), token_sort(), excluded_company().
+DROP SCHEMA IF EXISTS couchpilot CASCADE;

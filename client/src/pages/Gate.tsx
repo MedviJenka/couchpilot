@@ -67,7 +67,7 @@ function Loading() {
     <Shell
       icon={<Lock className="size-5" />}
       title="Connecting…"
-      body={mode === "local" ? "Reading the local database through jobhunter serve." : "Checking your Supabase session."}
+      body={mode === "local" ? "Reading the local database through couchpilot serve." : "Checking your Supabase session."}
     />
   );
 }
@@ -196,7 +196,7 @@ function NotOwner() {
         </>
       }
     >
-      <Command text="uv run jobhunter db set-owner" />
+      <Command text="uv run couchpilot db set-owner" />
       <div className="flex items-center justify-between">
         <Button variant="secondary" onClick={() => window.location.reload()}>
           Check again
@@ -224,7 +224,7 @@ function NoOwner() {
         </>
       }
     >
-      <Command text="uv run jobhunter db set-owner" />
+      <Command text="uv run couchpilot db set-owner" />
       <div className="flex items-center justify-between">
         <Button variant="secondary" onClick={() => window.location.reload()}>
           Check again
@@ -246,12 +246,12 @@ function NeedsMigration() {
       body={
         <>
           Signed in{email ? <> as <b className="text-ink-2">{email}</b></> : null}. This Supabase project does not have the dashboard
-          tables yet. Run this once in the repo (it uses <code>SUPABASE_ACCESS_TOKEN</code> from <code>.env</code>, from Supabase → Account → Access Tokens), then
+          tables yet. Run this once in the repo (it signs in through the Supabase CLI: <code>supabase login</code> once, no password), then
           check again:
         </>
       }
     >
-      <Command text="uv run jobhunter db setup" />
+      <Command text="uv run couchpilot db setup" />
       <Button variant="secondary" onClick={() => window.location.reload()}>
         Check again
       </Button>
@@ -276,7 +276,7 @@ function ErrorState() {
   if (mode === "local") {
     return (
       <Shell icon={<ServerOff className="size-5" />} title="Local server not reachable" body={authError ?? "Unknown error."}>
-        <Command text="uv run jobhunter serve" />
+        <Command text="uv run couchpilot serve" />
         <Button variant="secondary" onClick={() => window.location.reload()}>
           Retry
         </Button>

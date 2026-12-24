@@ -1,5 +1,5 @@
 # Role families: what to look for and which CV goes with each.
-# `uv run jobhunter init` copies this to config/roles.yaml (git-ignored); tune it to the roles you want.
+# `uv run couchpilot init` copies this to config/roles.yaml (git-ignored); tune it to the roles you want.
 # Title matching is case-insensitive regex. `rules` are tried in order and the first match wins.
 # Claude can still change the family and CV when it scores a job against the full description.
 #   priority: 0-1, how much you want this kind of role (orders jobs and weighs the fit score)

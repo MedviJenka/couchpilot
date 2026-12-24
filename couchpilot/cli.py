@@ -1,4 +1,4 @@
-"""`uv run jobhunter ...`: the only interface between Claude Code commands and the pipeline state."""
+"""`uv run couchpilot ...`: the only interface between Claude Code commands and the pipeline state."""
 
 from __future__ import annotations
 
@@ -6,31 +6,37 @@ import contextlib
 import json
 import logging
 import sys
+import time
 from collections import Counter
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 
-from . import db, decisions, pipeline, scoring, sync
+from . import db, decisions, pipeline, scoring, supabase_cli, sync
 from . import digest as digest_mod
 from . import profile as profile_mod
 from . import setup as setup_mod
 from .config import (
+    APP_ROLE,
+    CONFIG_DIR,
+    MIN_PAGE_WAIT_SECONDS,
     ROOT,
     ConfigError,
     database_target,
     db_mode,
     db_path,
     load_answers,
-    remote_db_url,
+    pooler_base,
     settings,
+    supabase_ref,
     user_email,
 )
 from .digest import route
 from .filters import Filters, normalize_company
-from .models import MARKABLE, DescriptionIn, State
+from .models import MARKABLE, DescriptionIn, FacebookPostIn, State
 from .text import normalize_title, role_excerpt, truncate
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__)
@@ -49,16 +55,33 @@ def _fail(message: str, code: int = 2):
 
 
 def _connect_remote():
-    """jobhunter_app on Supabase, with readable errors."""
+    """jobhunter_app on Supabase, signed in through the Supabase CLI with a new one-hour password (supabase_cli.py),
+    with readable errors. Also pushes the caps and exclusions the dashboard enforces."""
     try:
-        return db.connect(remote_db_url())
-    except ConfigError as e:
+        conn = supabase_cli.connect_app()
+    except ConfigError as e:  # CLI missing or logged out, no project, paused project
         _fail(str(e))
-    except Exception as e:  # psycopg.OperationalError: wrong password, network, paused project
-        if type(e).__name__ != "OperationalError":
-            raise
-        last = str(e).strip().splitlines()[-1] if str(e).strip() else type(e).__name__
-        _fail(f"Cannot connect to Supabase: {last}\nCheck SUPABASE_DB_PASSWORD in .env and that the project is not paused.")
+    _push_policy(conn)
+    return conn
+
+
+def _push_policy(conn) -> None:
+    """Best effort: the dashboard's couchpilot_decide reads the caps and exclusions from couchpilot.policy."""
+    import psycopg
+
+    from . import policy
+
+    try:
+        policy.push(conn, settings())
+    except ConfigError:
+        return
+    except psycopg.Error as e:
+        conn.rollback()
+        first = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+        typer.echo(
+            f"warning: could not sync limits/exclusions to Supabase ({first}); run `uv run couchpilot db setup`.",
+            err=True,
+        )
 
 
 def _conn():
@@ -112,9 +135,9 @@ def init(
         "     config/answers.yaml (form answers) and `scoring.preferences` in config/profile.yaml.\n"
         + ("" if who.israel else
            "     Outside Israel: add the companies you want to `sources.boards` in config/profile.yaml.\n")
-        + "  3. uv run jobhunter profile build      (reads your GitHub repos and CVs)\n"
-        "  4. uv run jobhunter doctor             (checks everything)\n"
-        "  5. In Claude Code: /job:scan now"
+        + "  3. uv run couchpilot profile build      (reads your GitHub repos and CVs)\n"
+        "  4. uv run couchpilot doctor             (checks everything)\n"
+        "  5. In Claude Code: /cpilot:scan now"
     )
 
 
@@ -126,7 +149,7 @@ def doctor() -> None:
     for c in checks:
         typer.echo(f"{marks[c.status]} {c.item}" + (f": {c.detail}" if c.detail else ""))
     missing = sum(c.status == "missing" for c in checks)
-    typer.echo(f"\n{missing} missing." if missing else "\nAll set. In Claude Code, run /job:scan now")
+    typer.echo(f"\n{missing} missing." if missing else "\nAll set. In Claude Code, run /cpilot:scan now")
     if missing:
         raise typer.Exit(1)
 
@@ -195,7 +218,11 @@ def queue(
     lim = st.limits
     with _conn() as conn:
         if state is QueueState.needs_description:
-            n = limit or int(lim.get("linkedin_page_views_per_run", 40))
+            cap = lim["linkedin_page_views_per_run"]
+            budget = max(0, cap - db.events_since(conn, db.LINKEDIN_VIEW_EVENT, db.start_of_local_day()))
+            n = budget if limit is None else max(0, min(limit, budget))
+            if budget == 0:
+                typer.echo(f"LinkedIn budget spent: {cap} page views today; no more pages until tomorrow.", err=True)
             sql = "SELECT * FROM jobs WHERE state = 'candidate' AND description IS NULL AND apply_url IS NULL"
             params: list[Any] = []
             if source:
@@ -226,8 +253,12 @@ def queue(
             rows = digest_mod.scored_rows(conn, 0)[: limit or 200]
             items = [{"id": r["id"], "fit": r["fit"], "company": r["company"], "title": r["title"], "cv": r["cv_variant"], "route": route(r)} for r in rows]
         else:  # approved
-            n = limit or int(lim.get("apply_per_run", 15))
-            cap = int(lim.get("max_apps_per_company_30d", 2))
+            cap_runs = lim["apply_per_run"]
+            budget = max(0, cap_runs - db.applied_since(conn, db.start_of_local_day()))
+            n = budget if limit is None else max(0, min(limit, budget))
+            if budget == 0:
+                typer.echo(f"Submission budget spent: {cap_runs} applications marked applied today.", err=True)
+            cap = lim["max_apps_per_company_30d"]
             rows = conn.execute(
                 """SELECT j.*, s.cv_variant, s.cover_note, s.fit FROM jobs j JOIN scores s ON s.job_id = j.id
                    WHERE j.state = 'approved' ORDER BY s.fit DESC, j.id""",
@@ -235,6 +266,8 @@ def queue(
             items, skipped = [], []
             filters = Filters(st)
             for r in rows:
+                if len(items) >= n:
+                    break
                 if reason := filters.excluded_company(r["company"]):
                     skipped.append(f"#{r['id']}: {reason}")
                     continue
@@ -244,16 +277,19 @@ def queue(
                 if prev := db.already_sent(conn, r["id"], r["company_norm"], r["title_norm"]):
                     skipped.append(f"#{r['id']}: CV already sent for {r['company']}: {r['title']} (#{prev['job_id']}, {prev['created_at'][:10]})")
                     continue
+                try:
+                    cv_path = str(st.cv_path(r["cv_variant"]))
+                except (ConfigError, KeyError) as e:
+                    skipped.append(f"#{r['id']}: {e}")
+                    continue
                 items.append(
                     {
                         "id": r["id"], "company": r["company"], "title": r["title"], "fit": r["fit"],
                         "open_url": r["apply_url"] or r["url"], "listing_url": r["url"], "route": route(r),
-                        "cv_variant": r["cv_variant"], "cv_path": str(st.cv_path(r["cv_variant"])),
+                        "cv_variant": r["cv_variant"], "cv_path": cv_path,
                         "cover_note": r["cover_note"],
                     }
                 )
-                if len(items) >= n:
-                    break
             for s in skipped:
                 typer.echo(f"SKIP {s}", err=True)
     if as_json:
@@ -262,6 +298,125 @@ def queue(
         for it in items:
             typer.echo(" | ".join(str(v) for k, v in it.items() if k not in {"description", "cover_note"}))
         typer.echo(f"({len(items)} items)")
+
+
+def _page_view(event: str, cap: int, min_wait: float, site: str, job: int | None = None, detail: str | None = None) -> None:
+    """Count one page view against today's cap for `site`, after waiting out the minimum gap since the last one."""
+    with _conn() as conn:
+        views = db.events_since(conn, event, db.start_of_local_day())
+        if views >= cap:
+            _fail(f"{site.upper()} CAP REACHED: {views} of {cap} {site} page views today. Stop using {site} until tomorrow.", 1)
+        last = db.last_event_ts(conn, event)
+        conn.commit()  # end the read before sleeping, so the SQLite file is not held
+        if last:
+            waited = (datetime.now(UTC) - datetime.fromisoformat(last)).total_seconds()
+            if waited < min_wait:
+                time.sleep(min_wait - waited)
+        with db.transaction(conn):
+            db.log_event(conn, event, job, detail)
+    typer.echo(f"ok: {views + 1} of {cap} {site} page views today")
+
+
+@app.command("linkedin-view")
+def linkedin_view(
+    job: Annotated[int | None, typer.Option("--job", help="The job whose LinkedIn page you are about to open.")] = None,
+) -> None:
+    """Run BEFORE opening any LinkedIn page: enforces the daily page-view cap and the minimum wait between views."""
+    lim = settings().limits
+    _page_view(db.LINKEDIN_VIEW_EVENT, lim["linkedin_page_views_per_run"], lim["linkedin_wait_seconds"][0], "LinkedIn", job)
+
+
+# ---- Facebook groups (/cpilot:facebook) ------------------------------------------------------------------------------
+def _group_url(url: str) -> str:
+    from .urls import canonical_url, is_facebook, unwrap_link
+
+    url = canonical_url(unwrap_link(url))
+    base, _, rest = url.partition("/groups/")
+    group_id = rest.split("/", 1)[0].split("?", 1)[0]
+    if not is_facebook(url) or not group_id:
+        raise typer.BadParameter(f"not a Facebook group link: {url}")
+    return f"{base}/groups/{group_id}"
+
+
+@app.command("facebook-view")
+def facebook_view(
+    page: Annotated[str | None, typer.Option("--page", help="The Facebook URL you are about to open (for the log).")] = None,
+) -> None:
+    """Run BEFORE opening any Facebook page (/cpilot:facebook): the daily page-view cap and the minimum wait."""
+    cap = settings().limits["facebook_page_views_per_day"]
+    _page_view(db.FACEBOOK_VIEW_EVENT, cap, MIN_PAGE_WAIT_SECONDS, "Facebook", detail=page[:500] if page else None)
+
+
+@app.command("facebook-join")
+def facebook_join(
+    group: Annotated[str, typer.Option("--group", help="The group's URL (facebook.com/groups/...).")],
+) -> None:
+    """Run BEFORE clicking Join on a Facebook group: a few joins per local day, and never the same group twice."""
+    url = _group_url(group)
+    cap = settings().limits["facebook_group_joins_per_day"]
+    with _conn() as conn, db.transaction(conn):
+        prev = conn.execute("SELECT MIN(ts) FROM events WHERE event = ? AND detail = ?", (db.FACEBOOK_JOIN_EVENT, url)).fetchone()[0]
+        if prev:
+            _fail(f"ALREADY ASKED: a join for {url} was sent on {prev[:10]}. Do not click Join again.", 1)
+        joins = db.events_since(conn, db.FACEBOOK_JOIN_EVENT, db.start_of_local_day())
+        if joins >= cap:
+            _fail(f"FACEBOOK JOIN CAP REACHED: {joins} of {cap} group joins today. Join no more groups until tomorrow.", 1)
+        db.log_event(conn, db.FACEBOOK_JOIN_EVENT, None, url)
+    typer.echo(f"ok: join {joins + 1} of {cap} today: {url}")
+
+
+@app.command("facebook-groups")
+def facebook_groups(as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False) -> None:
+    """The Facebook groups to read (sources.facebook in profile.yaml), groups already joined, and today's budget."""
+    st = settings()
+    fb = pipeline.facebook_settings(st)
+    lim = st.limits
+    with _conn() as conn:
+        since = db.start_of_local_day()
+        joined = [
+            {"url": r["detail"], "asked_at": r["ts"]}
+            for r in conn.execute("SELECT detail, MIN(ts) AS ts FROM events WHERE event = ? GROUP BY detail ORDER BY 2",
+                                  (db.FACEBOOK_JOIN_EVENT,)).fetchall()
+        ]
+        budget = {
+            "page_views_today": db.events_since(conn, db.FACEBOOK_VIEW_EVENT, since),
+            "page_views_cap": lim["facebook_page_views_per_day"],
+            "joins_today": db.events_since(conn, db.FACEBOOK_JOIN_EVENT, since),
+            "joins_cap": lim["facebook_group_joins_per_day"],
+        }
+    out = {**fb, "join_requests_sent": joined, "budget": budget}
+    if as_json:
+        _echo_json(out)
+        return
+    for g in fb["groups"]:
+        typer.echo(f"group: {g['name'] or '-'}  {g['url'] or '(url not known yet)'}")
+    for j in joined:
+        typer.echo(f"join requested {j['asked_at'][:10]}: {j['url']}")
+    typer.echo(f"join new groups: {fb['join_new_groups']}; posts up to {fb['post_max_age_days']} days old")
+    typer.echo(f"today: {budget['page_views_today']}/{budget['page_views_cap']} page views, "
+               f"{budget['joins_today']}/{budget['joins_cap']} joins")
+
+
+@app.command("ingest-posts")
+def ingest_posts_cmd(file: Annotated[str, typer.Option(help="JSON file with a list of posts, or - for stdin.")]) -> None:
+    """Store jobs Claude read in Facebook group posts: the same filters, exclusions and dedup as discover."""
+    from pydantic import ValidationError
+
+    payload = _read_json(file)
+    posts, errors = [], []
+    for i, raw in enumerate(payload if isinstance(payload, list) else [payload]):
+        try:
+            posts.append(FacebookPostIn.model_validate(raw))
+        except ValidationError as e:
+            where = raw.get("post_url", f"item {i}") if isinstance(raw, dict) else f"item {i}"
+            errors.append(f"{str(where)[:120]}: " + "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()))
+    with _conn() as conn:
+        for line in pipeline.ingest_posts(conn, settings(), posts):
+            typer.echo(line)
+    for e in errors:
+        typer.echo(f"REJECTED {e}", err=True)
+    if errors:
+        raise typer.Exit(1)
 
 
 @app.command("ingest-description")
@@ -306,7 +461,7 @@ def approve(
     ids: Annotated[list[int] | None, typer.Argument(help="Job ids from the digest.")] = None,
     min_score: Annotated[int | None, typer.Option(help="Approve every scored job with fit >= this.")] = None,
 ) -> None:
-    """Allow /job-apply to submit these jobs."""
+    """Allow /cpilot:apply to submit these jobs."""
     st = settings()
     filters = Filters(st)
     with _conn() as conn, db.transaction(conn):
@@ -330,7 +485,7 @@ def approve(
 
 @app.command("auto-approve")
 def auto_approve_cmd() -> None:
-    """Approve jobs at or above auto_apply.min_fit (daily cap, no Easy Apply) so /job-apply submits them."""
+    """Approve jobs at or above auto_apply.min_fit (daily cap, no Easy Apply) so /cpilot:apply submits them."""
     with _conn() as conn:
         approved, notes = scoring.auto_approve(conn, settings())
     for r in approved:
@@ -342,12 +497,18 @@ def auto_approve_cmd() -> None:
 
 @app.command()
 def reject(ids: list[int]) -> None:
-    """Hide jobs from the digest."""
+    """Hide jobs from the digest. Applied and closed jobs keep their state."""
     with _conn() as conn, db.transaction(conn):
         for jid in ids:
-            if db.get_job(conn, jid):
-                db.set_state(conn, jid, State.REJECTED, "rejected by you")
-                typer.echo(f"#{jid}: rejected")
+            row = db.get_job(conn, jid)
+            if row is None:
+                typer.echo(f"#{jid}: unknown id")
+                continue
+            if State(row["state"]) not in decisions.REJECTABLE:
+                typer.echo(f"#{jid}: state is {row['state']}; cannot reject")
+                continue
+            db.set_state(conn, jid, State.REJECTED, "rejected by you")
+            typer.echo(f"#{jid}: rejected")
 
 
 @app.command()
@@ -356,7 +517,9 @@ def mark(
     status: Annotated[str, typer.Argument(help="applied | needs_manual | needs_input | easy_apply_manual | failed | closed")],
     evidence: Annotated[str | None, typer.Option(help="Screenshot path(s), comma-separated.")] = None,
     note: Annotated[str | None, typer.Option(help="What happened / the unanswered question.")] = None,
-    force: Annotated[bool, typer.Option(help="Allow marking applied for a job that was not approved.")] = False,
+    force: Annotated[
+        bool, typer.Option(help="Record an application you made yourself for a job that was not approved (asks first).")
+    ] = False,
 ) -> None:
     """Record the result of an application attempt."""
     try:
@@ -365,14 +528,23 @@ def mark(
         raise typer.BadParameter(f"unknown status {status}") from None
     if new_state not in MARKABLE:
         raise typer.BadParameter(f"{status} cannot be set with mark")
+    if force and not (new_state is State.APPLIED and sys.stdin.isatty()):
+        _fail(
+            "--force records an application you made yourself; it only works with `applied`, typed by you in a "
+            "terminal (it asks to confirm). Agents never use it.",
+            1,
+        )
     with _conn() as conn, db.transaction(conn):
         row = db.get_job(conn, job_id)
         if row is None:
             typer.echo(f"#{job_id}: unknown id")
             raise typer.Exit(1)
-        if new_state is State.APPLIED and row["state"] != State.APPROVED.value and not force:
-            typer.echo(f"#{job_id}: state is {row['state']}, not approved. Refusing to mark applied.")
-            raise typer.Exit(1)
+        if new_state is State.APPLIED and row["state"] != State.APPROVED.value:
+            if not force:
+                typer.echo(f"#{job_id}: state is {row['state']}, not approved. Refusing to mark applied.")
+                raise typer.Exit(1)
+            if not typer.confirm(f"#{job_id} ({row['company']}: {row['title']}) is {row['state']}. Did you apply yourself?"):
+                raise typer.Exit(1)
         if new_state is State.APPLIED and conn.execute(
             "SELECT 1 FROM applications WHERE job_id = ? AND status = 'applied'", (job_id,)
         ).fetchone():
@@ -432,7 +604,7 @@ def sent(
 
 @app.command("migrate-to-supabase")
 def migrate_to_supabase(
-    sqlite_file: Annotated[Path | None, typer.Option(help="Source SQLite file (default JOBHUNTER_DB or data/jobs.db).")] = None,
+    sqlite_file: Annotated[Path | None, typer.Option(help="Source SQLite file (default COUCHPILOT_DB or data/jobs.db).")] = None,
     overwrite: Annotated[
         bool, typer.Option(help="Local rows replace Supabase rows with the same id (when switching back from DB_MODE=local).")
     ] = False,
@@ -446,7 +618,7 @@ def migrate_to_supabase(
 
 @app.command()
 def answers(as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False) -> None:
-    """Form answers for /job-apply: config/answers.yaml, with identity.email = USER_EMAIL from .env."""
+    """Form answers for /cpilot:apply: config/answers.yaml, with identity.email = USER_EMAIL from .env."""
     import yaml
 
     try:
@@ -488,8 +660,10 @@ def db_status() -> None:
             raise typer.Exit(1)
     else:
         conn = _connect_remote()
-        host = remote_db_url().rsplit("@", 1)[-1].split("?", 1)[0]  # never the user:password part
-        typer.echo(f"Database:   {host}  (TLS {'verified' if 'verify-full' in remote_db_url() else 'encrypted, not verified'})")
+        host = (pooler_base() or "").rsplit("@", 1)[-1]
+        verified = (CONFIG_DIR / "supabase-ca.crt").exists()
+        typer.echo(f"Database:   {host}  (project {supabase_ref()}, TLS {'verified' if verified else 'encrypted, not verified'})")
+        typer.echo(f"Login:      {APP_ROLE}, a new one-hour password from the Supabase CLI each run (none stored)")
     with conn:
         counts = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t, _ in db.TABLES}
         last = conn.execute("SELECT MAX(created_at) FROM applications WHERE status = 'applied'").fetchone()[0]
@@ -499,11 +673,11 @@ def db_status() -> None:
     typer.echo(f"Last CV:    {last[:16] if last else 'none sent yet'}")
     if mode == "remote":
         if owner is False:
-            typer.echo("Dashboard:  tables not set up (uv run jobhunter db setup)")
+            typer.echo("Dashboard:  tables not set up (uv run couchpilot db setup)")
         elif owner is None:
-            typer.echo("Dashboard:  no owner yet; run `uv run jobhunter db set-owner`")
+            typer.echo("Dashboard:  no owner yet; run `uv run couchpilot db set-owner`")
         else:
-            match = "matches USER_EMAIL" if owner == email else "differs from USER_EMAIL; run `uv run jobhunter db set-owner`"
+            match = "matches USER_EMAIL" if owner == email else "differs from USER_EMAIL; run `uv run couchpilot db set-owner`"
             typer.echo(f"Dashboard:  owner {owner} ({match})")
 
 
@@ -522,7 +696,7 @@ def _dashboard_owner(conn) -> str | bool | None:
 def db_pull(
     replace: Annotated[bool, typer.Option(help="Replace a local file that already has rows (it is kept as a .bak).")] = False,
 ) -> None:
-    """Copy Supabase into the local SQLite file (JOBHUNTER_DB, default data/jobs.db), so DB_MODE=local starts current."""
+    """Copy Supabase into the local SQLite file (COUCHPILOT_DB, default data/jobs.db), so DB_MODE=local starts current."""
     dest = db_path()
     src = _connect_remote()
     try:
@@ -531,7 +705,7 @@ def db_pull(
     except FileExistsError as e:
         _fail(str(e))
     except OSError as e:
-        _fail(f"Could not replace {dest} ({e.strerror}). Stop `jobhunter serve` or anything else using it and retry.")
+        _fail(f"Could not replace {dest} ({e.strerror}). Stop `couchpilot serve` or anything else using it and retry.")
     finally:
         src.close()
     if db_mode() != "local":
@@ -540,60 +714,26 @@ def db_pull(
 
 @db_app.command("setup")
 def db_setup() -> None:
-    """One-time Supabase setup: create the tables, enable the app login and make USER_EMAIL the dashboard owner.
+    """One-time Supabase setup: create the tables, make USER_EMAIL the dashboard owner, check the app login.
 
-    Uses SUPABASE_ACCESS_TOKEN from .env (Supabase > Account > Access Tokens) when set; otherwise asks once for the
-    database admin (postgres) password and never saves it. Safe to run again.
+    Runs the admin SQL through the Supabase CLI's login (`supabase login` once; no password). Safe to run again.
     """
-    import os
-
-    import httpx
-    import psycopg
-
     from . import dbsetup
 
     try:
-        app_url, email = remote_db_url(), user_email()
+        ref, email = supabase_ref(), user_email()
     except ConfigError as e:
         _fail(str(e))
+    typer.echo(f"Project {ref}, through the Supabase CLI login (no password).")
 
-    def connect(url: str):
-        return psycopg.connect(url, autocommit=True, prepare_threshold=None, connect_timeout=20)
+    def app_login() -> None:
+        supabase_cli.connect_app().close()
 
-    def app_login_ok() -> bool:
-        try:
-            connect(app_url).close()
-            return True
-        except psycopg.OperationalError:
-            return False
-
-    raw = None
     try:
-        if token := os.environ.get("SUPABASE_ACCESS_TOKEN", "").strip():
-            ref = dbsetup.project_ref(os.environ.get("SUPABASE_URL", ""))
-            typer.echo(f"Using SUPABASE_ACCESS_TOKEN for project {ref}.")
-            q = dbsetup.api_query(token, ref)
-        else:
-            typer.echo("No SUPABASE_ACCESS_TOKEN in .env (Supabase > Account > Access Tokens), so this needs the")
-            typer.echo("database admin password: Supabase > Project Settings > Database. Used once, never saved.")
-            raw = connect(dbsetup.admin_url(app_url, typer.prompt("postgres password", hide_input=True)))
-            q = dbsetup.pg_query(raw)
-        for line in dbsetup.run(q, os.environ.get("SUPABASE_DB_PASSWORD"), email, app_login_ok):
+        for line in dbsetup.run(dbsetup.cli_query, email, app_login):
             typer.echo(line)
-    except dbsetup.SetupError as e:
+    except ConfigError as e:  # dbsetup.SetupError (the CLI or a step failed; that step was rolled back) and config
         _fail(f"Setup stopped: {e}")
-    except httpx.HTTPError as e:
-        _fail(f"Could not reach the Supabase API: {e}")
-    except psycopg.OperationalError as e:
-        last = str(e).strip().splitlines()[-1] if str(e).strip() else type(e).__name__
-        if "password authentication failed" in last:
-            _fail("Wrong postgres password. Or skip passwords: put SUPABASE_ACCESS_TOKEN=<token> in .env and retry.")
-        _fail(f"Could not reach Supabase: {last}")
-    except psycopg.Error as e:
-        _fail(f"Setup stopped, the failed step was rolled back: {str(e).strip().splitlines()[0]}")
-    finally:
-        if raw is not None:
-            raw.close()
     typer.echo("Done. Open the dashboard and sign in as USER_EMAIL.")
 
 
@@ -609,7 +749,7 @@ def db_set_owner() -> None:
     conn = _connect_remote()
     try:
         if _dashboard_owner(conn) is False:
-            _fail("The dashboard tables are not in Supabase yet. Run `uv run jobhunter db setup` (it also sets the owner).")
+            _fail("The dashboard tables are not in Supabase yet. Run `uv run couchpilot db setup` (it also sets the owner).")
         with db.transaction(conn):
             previous = conn.execute("SELECT couchpilot.set_owner(?)", (email,)).fetchone()[0]
     finally:
