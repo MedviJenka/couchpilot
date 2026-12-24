@@ -19,7 +19,7 @@ const BOARD: { state: JobState; title: string; help: string }[] = [
 ];
 
 export default function Applications() {
-  const { rows, data, thresholds } = useStore();
+  const { rows, data, thresholds, companyCap } = useStore();
   const drawer = useJobDrawer();
 
   const sent = useMemo(() => rows.filter((r) => r.sentAt).sort((a, b) => b.sentAt!.localeCompare(a.sentAt!)), [rows]);
@@ -35,7 +35,7 @@ export default function Applications() {
     }
     return groups;
   }, [sent]);
-  const caps = useMemo(() => companyCaps(rows), [rows]);
+  const caps = useMemo(() => companyCaps(rows, companyCap), [rows, companyCap]);
   const approved = useMemo(() => rows.filter((r) => r.state === "approved").sort((a, b) => (b.fit ?? 0) - (a.fit ?? 0)), [rows]);
   const board = useMemo(() => BOARD.map((b) => ({ ...b, items: rows.filter((r) => r.state === b.state).sort((a, z) => z.updated_at.localeCompare(a.updated_at)) })), [rows]);
   const outcomes = useMemo(
@@ -48,11 +48,11 @@ export default function Applications() {
 
   return (
     <>
-      <PageHeader eyebrow="Applications" title="Sent, queued and stuck" subtitle="Every CV that went out, what is waiting for /job-apply, and what needs your hands." />
+      <PageHeader eyebrow="Applications" title="Sent, queued and stuck" subtitle="Every CV that went out, what is waiting for /cpilot:apply, and what needs your hands." />
 
       <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Stat icon={<Send className="size-4" />} label="CVs sent · 30 days" value={sent30} sub={`${sent.length} all time`} />
-        <Stat icon={<Clock className="size-4" />} label="Approved, waiting" value={approved.length} sub="Next /job-apply run submits these" />
+        <Stat icon={<Clock className="size-4" />} label="Approved, waiting" value={approved.length} sub="Next /cpilot:apply run submits these" />
         <Stat icon={<Zap className="size-4" />} label="Needs you" value={attention} sub="Manual applies, missing answers, failures" warn={attention > 0} />
       </div>
 
@@ -90,7 +90,7 @@ export default function Applications() {
 
           <Card title="Sent CVs" subtitle="Newest first. “Auto” means auto-approved at fit ≥ your auto threshold." delay={0.1}>
             {byDay.length === 0 ? (
-              <EmptyState icon={<Send className="size-5" />} title="No CVs sent yet" body="Approved jobs are submitted by /job-apply; they show up here with their evidence." />
+              <EmptyState icon={<Send className="size-5" />} title="No CVs sent yet" body="Approved jobs are submitted by /cpilot:apply; they show up here with their evidence." />
             ) : (
               <div className="space-y-5">
                 {byDay.map((g, gi) => (
@@ -137,10 +137,10 @@ export default function Applications() {
           <Card title="Outcomes" subtitle="Current state of every approved job" delay={0.12}>
             <OutcomeBar counts={outcomes} />
           </Card>
-          <Card title="Company caps" subtitle="At most 2 applications per company in 30 days" delay={0.16}>
+          <Card title="Company caps" subtitle={`At most ${companyCap} applications per company in 30 days`} delay={0.16}>
             <CapList caps={caps} />
           </Card>
-          <Card title="Approved queue" subtitle="Submitted by the next /job-apply run" delay={0.2}>
+          <Card title="Approved queue" subtitle="Submitted by the next /cpilot:apply run" delay={0.2}>
             {approved.length === 0 ? (
               <p className="text-sm text-ink-3">Empty. Approve matches in Triage.</p>
             ) : (

@@ -2,7 +2,12 @@
 
 -- Supabase's auto-RLS event-trigger function was callable over /rest/v1/rpc by anon and signed-in users.
 -- Event triggers fire without an EXECUTE check, so revoking it does not stop RLS being auto-enabled.
-REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated;
+DO $$
+BEGIN
+  IF to_regprocedure('public.rls_auto_enable()') IS NOT NULL THEN  -- not every project has it
+    REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated;
+  END IF;
+END $$;
 
 -- The id sequences were still usable by the public API roles.
 REVOKE ALL ON SEQUENCE public.jobs_id_seq, public.applications_id_seq, public.events_id_seq FROM anon, authenticated;

@@ -18,8 +18,8 @@ from .config import supabase_configured
 def local_store_problem(path: Path) -> str | None:
     """Why DB_MODE=local must not use this file yet, or None.
 
-    With Supabase credentials in .env, the local file has to be a copy of Supabase (`db pull`) before it is used:
-    otherwise the CLI would apply from a list of sent CVs that is missing everything recorded remotely.
+    With a Supabase project in .env (SUPABASE_URL), the local file has to be a copy of Supabase (`db pull`) before
+    it is used: otherwise the CLI would apply from a list of sent CVs that is missing everything recorded remotely.
     COUCHPILOT_DB without DB_MODE (throwaway test databases) is not checked.
     """
     if os.environ.get("DB_MODE", "").strip().lower() not in ("local", "sqlite"):

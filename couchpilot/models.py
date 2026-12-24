@@ -11,7 +11,7 @@ class State(StrEnum):
     CANDIDATE = "candidate"            # passed title/company filters, no description yet
     DESCRIBED = "described"            # description available, waiting for scoring
     SCORED = "scored"                  # Claude scored it, waiting for your approval
-    APPROVED = "approved"              # you approved it; /job-apply may submit it
+    APPROVED = "approved"              # you approved it; /cpilot:apply may submit it
     REJECTED = "rejected"
     APPLIED = "applied"
     NEEDS_MANUAL = "needs_manual"      # CAPTCHA, account creation, unusual form
@@ -47,6 +47,7 @@ class RawJob(BaseModel):
     category: str | None = None
     description: str | None = None
     apply_url: str | None = None
+    apply_type: str | None = None      # set by the source only when it knows (Facebook: manual)
     workplace: str | None = None
     linkedin_id: str | None = None
 
@@ -70,6 +71,25 @@ class DescriptionIn(BaseModel):
     workplace: str | None = None
     city: str | None = None
     company: str | None = None
+
+
+class FacebookPostIn(BaseModel):
+    """One job from a post Claude read in a Facebook group (/cpilot:facebook). A post that offers several roles
+    the user wants gives one item per role, numbered with `role_index`."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    post_url: str = Field(min_length=1, max_length=2000)    # the post's permalink
+    group: str | None = Field(default=None, max_length=300)
+    poster: str | None = Field(default=None, max_length=200)  # who posted it: an HR person, an agency, a recruiter
+    company: str | None = Field(default=None, max_length=200)  # the hiring company, only if the post names it
+    title: str = Field(min_length=2, max_length=200)          # in English, as a job board would list it
+    role_index: int = Field(default=1, ge=1, le=20)
+    city: str | None = Field(default=None, max_length=100)
+    workplace: Literal["Remote", "Hybrid", "On-site"] | None = None
+    text: str = Field(min_length=20, max_length=12000)        # the post text, as written
+    job_url: str | None = Field(default=None, max_length=2000)  # a job page outside Facebook, if the post links one
+    email: str | None = Field(default=None, max_length=200)     # where the post asks for CVs, if it does
 
 
 class Score(BaseModel):

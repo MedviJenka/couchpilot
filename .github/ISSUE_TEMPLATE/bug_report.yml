@@ -17,7 +17,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: The command you ran (`uv run couchpilot ...` or `/job:scan ...`) and its output.
+      description: The command you ran (`uv run couchpilot ...` or `/cpilot:scan ...`) and its output.
       render: text
   - type: textarea
     id: doctor

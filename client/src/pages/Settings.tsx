@@ -69,8 +69,10 @@ function ClaudeSection() {
   const run = async (k: string, save: boolean) => {
     setTesting(true);
     setStatus(null);
-    const claude = await loadClaude();
+    let describe: ((e: unknown) => string) | null = null;
     try {
+      const claude = await loadClaude();
+      describe = claude.describeError;
       const name = await claude.testKey(k, prefs.claudeModel);
       if (save) {
         setClaudeKey(k);
@@ -78,7 +80,7 @@ function ClaudeSection() {
       }
       setStatus({ ok: true, text: `Works with ${name}.` });
     } catch (e) {
-      setStatus({ ok: false, text: claude.describeError(e) });
+      setStatus({ ok: false, text: describe ? describe(e) : e instanceof Error ? e.message : String(e) });
     } finally {
       setTesting(false);
     }

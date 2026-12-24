@@ -87,14 +87,14 @@ function Missing({ id, onClose }: { id: number; onClose: () => void }) {
 }
 
 function DrawerBody({ row, onClose }: { row: JobRow; onClose: () => void }) {
-  const { decide, pending, thresholds, rows, data, source } = useStore();
+  const { decide, pending, thresholds, rows, data, source, companyCap } = useStore();
   const fam = familyMeta(row.score?.role_family ?? row.role_family);
   const listing = safeHref(row.url);
   const apply = safeHref(row.apply_url);
   const busy = pending.has(row.id);
 
-  const cap = useMemo(() => companyCaps(rows).find((c) => c.norm === row.company_norm), [rows, row.company_norm]);
-  const capFull = !!cap && cap.used + cap.approved >= 2 && row.state !== "approved";
+  const cap = useMemo(() => companyCaps(rows, companyCap).find((c) => c.norm === row.company_norm), [rows, companyCap, row.company_norm]);
+  const capFull = !!cap && cap.used + cap.approved >= companyCap && row.state !== "approved";
   const sentSimilar = useMemo(
     () => rows.find((r) => r.id !== row.id && r.sentAt && r.company_norm === row.company_norm && r.title_norm === row.title_norm),
     [rows, row],
@@ -136,7 +136,7 @@ function DrawerBody({ row, onClose }: { row: JobRow; onClose: () => void }) {
             icon={<ThumbsUp className="size-4" />}
             loading={busy}
             disabled={capFull || !!sentSimilar}
-            title={capFull ? `${row.company} already has 2 approved/applied in 30 days` : sentSimilar ? "CV already sent for this role" : "Allow /job-apply to submit it"}
+            title={capFull ? `${row.company} already has 2 approved/applied in 30 days` : sentSimilar ? "CV already sent for this role" : "Allow /cpilot:apply to submit it"}
             onClick={() => void decide(row.id, "approve")}
           >
             Approve
@@ -169,7 +169,7 @@ function DrawerBody({ row, onClose }: { row: JobRow; onClose: () => void }) {
         {(row.apply_type === "easy_apply" || capFull || sentSimilar || row.state === "needs_input" || row.state === "needs_manual") && (
           <div className="space-y-2">
             {row.apply_type === "easy_apply" && (
-              <Notice tone="serious">LinkedIn Easy Apply: Couchpilot never automates it. If you approve, /job-apply marks it for you to apply by hand.</Notice>
+              <Notice tone="serious">LinkedIn Easy Apply: Couchpilot never automates it. If you approve, /cpilot:apply marks it for you to apply by hand.</Notice>
             )}
             {capFull && (
               <Notice tone="warning">
@@ -330,7 +330,7 @@ function Description({ id }: { id: number }) {
 function AiPanel({ row }: { row: JobRow }) {
   const prefs = usePrefs();
   const key = useClaudeKey();
-  const { description, thresholds } = useStore();
+  const { description, thresholds, companyCap } = useStore();
   const [kind, setKind] = useState<AnalysisKind | null>(null);
   const [out, setOut] = useState("");
   const [running, setRunning] = useState(false);
@@ -346,15 +346,17 @@ function AiPanel({ row }: { row: JobRow }) {
     setOut("");
     setErr(null);
     setRunning(true);
-    const claude = await loadClaude();
+    let describe: ((e: unknown) => string) | null = null;
     try {
+      const claude = await loadClaude();
+      describe = claude.describeError;
       const desc = await description(row.id).catch(() => null);
       await claude.streamAnalysis({
-        apiKey: key, model: prefs.claudeModel, effort: prefs.claudeEffort, displayName: prefs.displayName, thresholds,
+        apiKey: key, model: prefs.claudeModel, effort: prefs.claudeEffort, displayName: prefs.displayName, thresholds, companyCap,
         kind: k, job: row, description: desc, signal: ctrl.signal, onText: (d) => setOut((o) => o + d),
       });
     } catch (e) {
-      if (!ctrl.signal.aborted) setErr(claude.describeError(e));
+      if (!ctrl.signal.aborted) setErr(describe ? describe(e) : e instanceof Error ? e.message : String(e));
     } finally {
       if (abort.current === ctrl) setRunning(false);
     }

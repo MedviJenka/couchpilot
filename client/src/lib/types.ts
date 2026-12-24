@@ -85,11 +85,20 @@ export interface JobRow extends Job {
   sentAt: string | null;
 }
 
+/** Guardrails from config/profile.yaml that the dashboard shows (contract with couchpilot/server.py and couchpilot_policy()). */
+export interface Policy {
+  max_apps_per_company_30d: number;
+}
+
+/** The cap when the source does not report one (older server or database): the CLI's own ceiling. */
+export const DEFAULT_COMPANY_CAP = 2;
+
 export interface Dataset {
   jobs: Job[];
   scores: Score[];
   applications: Application[];
   events: PipelineEvent[];
+  policy: Policy;
 }
 
 export type Decision = "approve" | "reject" | "restore";
@@ -106,7 +115,7 @@ export interface DecisionResult {
 export interface DataApi {
   loadDataset(eventLimit?: number): Promise<Dataset>;
   /** Re-read a handful of jobs after new events: the job rows, their scores and their application attempts. */
-  loadJobsById(ids: number[]): Promise<Omit<Dataset, "events">>;
+  loadJobsById(ids: number[]): Promise<Omit<Dataset, "events" | "policy">>;
   loadDescription(id: number): Promise<string | null>;
   decide(id: number, decision: Decision): Promise<DecisionResult>;
 }

@@ -16,11 +16,14 @@ type Item =
   | { id: number; role: "user"; text: string }
   | { id: number; role: "assistant"; text: string; thinking: string; tools: ToolCallView[]; notices: string[]; error?: string; streaming: boolean };
 
-/* The conversation lives at module level so it survives page switches (not reloads). */
-let chat: { items: Item[]; history: CopilotHistory; usage: { input: number; output: number } } = { items: [], history: [], usage: { input: 0, output: 0 } };
+/* The conversation lives at module level so it survives page switches (not reloads). It belongs to one data source and
+   session (store.session): a sign-out or a demo/live switch starts a fresh one. */
+type Chat = { session: number; items: Item[]; history: CopilotHistory; usage: { input: number; output: number } };
+const emptyChat = (session: number): Chat => ({ session, items: [], history: [], usage: { input: 0, output: 0 } });
+let chat: Chat = emptyChat(0);
 let chatVersion = 0;
 const chatListeners = new Set<() => void>();
-function setChat(fn: (c: typeof chat) => typeof chat) {
+function setChat(fn: (c: Chat) => Chat) {
   chat = fn(chat);
   chatVersion++;
   chatListeners.forEach((l) => l());
@@ -39,7 +42,7 @@ function useChat() {
 const SUGGESTIONS = [
   { icon: <Sparkles className="size-4" />, text: "Brief me: what changed since yesterday and what needs my decision?" },
   { icon: <Search className="size-4" />, text: "Which strong matches are remote or close to home, and why do they fit?" },
-  { icon: <Wrench className="size-4" />, text: "Which companies are at the 2-per-30-days cap, and when do slots free up?" },
+  { icon: <Wrench className="size-4" />, text: "Which companies are at the per-company cap, and when do slots free up?" },
   { icon: <Brain className="size-4" />, text: "Across scored jobs, which must-have gaps come up most? Suggest what to learn first." },
   { icon: <Bot className="size-4" />, text: "Compare my top 3 AI / agentic matches and rank them." },
   { icon: <ShieldCheck className="size-4" />, text: "Why did my apply attempts fail or need manual work this month?" },
@@ -59,7 +62,9 @@ export default function Copilot() {
   const key = useClaudeKey();
   const prefs = usePrefs();
   const store = useStore();
-  const c = useChat();
+  const session = store.session;
+  const stored = useChat();
+  const c = stored.session === session ? stored : emptyChat(session); // never paint the old session's conversation
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const abort = useRef<AbortController | null>(null);
@@ -70,6 +75,11 @@ export default function Copilot() {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [c.items.length, c.items.at(-1)]);
   useEffect(() => () => abort.current?.abort(), []);
+  useEffect(() => {
+    if (chat.session === session) return;
+    abort.current?.abort();
+    setChat(() => emptyChat(session));
+  }, [session]);
 
   const send = async (text: string) => {
     const q = text.trim();
@@ -78,7 +88,7 @@ export default function Copilot() {
     const aid = nextId++;
     const first = c.history.length === 0;
     const userContent = first
-      ? `${snapshotNote({ rows: store.rows, byId: store.byId, events: store.data.events, thresholds: store.thresholds, description: store.description })}\n\n${q}`
+      ? `${snapshotNote({ rows: store.rows, byId: store.byId, events: store.data.events, thresholds: store.thresholds, companyCap: store.companyCap, description: store.description })}\n\n${q}`
       : q;
     const startHistory: CopilotHistory = [...c.history, { role: "user", content: userContent }];
     setChat((s) => ({
@@ -98,7 +108,7 @@ export default function Copilot() {
         effort: prefs.claudeEffort,
         displayName: prefs.displayName,
         history: startHistory,
-        data: { rows: store.rows, byId: store.byId, events: store.data.events, thresholds: store.thresholds, description: store.description },
+        data: { rows: store.rows, byId: store.byId, events: store.data.events, thresholds: store.thresholds, companyCap: store.companyCap, description: store.description },
         signal: ctrl.signal,
         cb: {
           onText: (d) => patch((it) => ({ ...it, text: it.text + d })),
@@ -106,10 +116,11 @@ export default function Copilot() {
           onToolStart: (call) => patch((it) => ({ ...it, tools: [...it.tools, call] })),
           onToolDone: (call) => patch((it) => ({ ...it, tools: it.tools.map((t) => (t.id === call.id ? call : t)) })),
           onUsage: (i, o) => setChat((s) => ({ ...s, usage: { input: s.usage.input + i, output: s.usage.output + o } })),
+          onRetract: (t, th) => patch((it) => ({ ...it, text: it.text.slice(0, it.text.length - t), thinking: it.thinking.slice(0, it.thinking.length - th) })),
           onNotice: (n) => patch((it) => ({ ...it, notices: [...it.notices, n] })),
         },
       });
-      setChat((s) => ({ ...s, history }));
+      setChat((s) => (s.session === session ? { ...s, history } : s));
     } catch (e) {
       // The turn failed: keep the conversation as it was before this question so the next one starts clean.
       patch((it) => ({ ...it, error: describeError(e) }));
@@ -123,7 +134,7 @@ export default function Copilot() {
 
   const reset = () => {
     abort.current?.abort();
-    setChat(() => ({ items: [], history: [], usage: { input: 0, output: 0 } }));
+    setChat(() => emptyChat(session));
   };
 
   return (

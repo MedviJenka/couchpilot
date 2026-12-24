@@ -49,6 +49,8 @@ export interface CopilotData {
   byId: Map<number, JobRow>;
   events: PipelineEvent[];
   thresholds: Thresholds;
+  /** Applications per company per 30 days (config/profile.yaml limits). */
+  companyCap: number;
   description: (id: number) => Promise<string | null>;
 }
 
@@ -114,7 +116,7 @@ const TOOLS: Anthropic.Beta.Messages.BetaTool[] = [
   {
     name: "company_overview",
     description:
-      "All jobs and apply attempts for companies whose name contains `company`, plus the per-company cap (2 applications per 30 days).",
+      "All jobs and apply attempts for companies whose name contains `company`, plus the per-company cap (applications per 30 days) and its use.",
     input_schema: { type: "object", properties: { company: { type: "string" } }, required: ["company"] },
     eager_input_streaming: true,
   },
@@ -239,12 +241,12 @@ async function runTool(name: string, rawInput: unknown, d: CopilotData): Promise
       if (!p.success) return invalid(rawInput);
       const q = p.data.company.toLowerCase();
       const jobs = d.rows.filter((r) => r.company.toLowerCase().includes(q) || r.company_norm.includes(q));
-      const caps = companyCaps(d.rows).filter((c) => c.company.toLowerCase().includes(q) || c.norm.includes(q));
+      const caps = companyCaps(d.rows, d.companyCap).filter((c) => c.company.toLowerCase().includes(q) || c.norm.includes(q));
       const out = {
         companies: [...new Set(jobs.map((j) => j.company))],
         jobs: jobs.filter((j) => j.state !== "filtered_out").slice(0, 40).map(compact),
         filtered_out_count: jobs.filter((j) => j.state === "filtered_out").length,
-        cap_per_30_days: 2,
+        cap_per_30_days: d.companyCap,
         cap_usage: caps.map((c) => ({
           company: c.company, sent_last_30_days: c.used, approved_waiting: c.approved, frees_on: c.freesOn ? fmtDay(c.freesOn) : null,
         })),
@@ -275,12 +277,12 @@ function invalid(input: unknown): ToolOutcome {
 }
 
 // ---- prompts ---------------------------------------------------------------------------------------------------------
-function systemPrompt(name: string, t: Thresholds): string {
+function systemPrompt(name: string, t: Thresholds, companyCap: number): string {
   return [
     `You are the copilot inside Couchpilot, ${name ? `${name}'s` : "the user's"} personal job-search cockpit.`,
     "The pipeline behind it: postings are discovered from job boards (techmap for Israel, company Greenhouse / Lever / Comeet boards), filtered by role rules, described, scored 0-100 for fit by Claude against the user's CVs, " +
       `approved (automatically at fit >= ${t.autoMin}, otherwise by the user), and then submitted by a separate apply agent. ` +
-      "LinkedIn Easy Apply is never automated (state easy_apply_manual). A company gets at most 2 applications per 30 days.",
+      `LinkedIn Easy Apply is never automated (state easy_apply_manual). A company gets at most ${companyCap} applications per 30 days.`,
     `Fit bands: below ${t.digestMin} is not shown in the digest, ${t.digestMin}+ is good, ${t.strongMin}+ is strong, ${t.autoMin}+ is auto-approved.`,
     "",
     "How to work:",
@@ -319,6 +321,8 @@ export interface CopilotCallbacks {
   onToolDone: (call: ToolCallView) => void;
   onUsage: (inputTokens: number, outputTokens: number) => void;
   onNotice: (text: string) => void;
+  /** Take back the last `text` / `thinking` characters: output of an attempt that is being retried. */
+  onRetract: (text: number, thinking: number) => void;
 }
 
 export interface CopilotRun {
@@ -345,7 +349,7 @@ export async function runCopilot(run: CopilotRun): Promise<CopilotHistory> {
       {
         model: run.model,
         max_tokens: 16000,
-        system: [{ type: "text", text: systemPrompt(run.displayName, run.data.thresholds) }],
+        system: [{ type: "text", text: systemPrompt(run.displayName, run.data.thresholds, run.data.companyCap) }],
         tools: TOOLS,
         messages: history,
         thinking: { type: "adaptive", display: "summarized" },
@@ -355,8 +359,16 @@ export async function runCopilot(run: CopilotRun): Promise<CopilotHistory> {
       },
       { signal: run.signal },
     );
-    stream.on("text", (delta) => run.cb.onText(delta));
-    stream.on("thinking", (delta) => run.cb.onThinking(delta));
+    let emittedText = 0;
+    let emittedThinking = 0;
+    stream.on("text", (delta) => {
+      emittedText += delta.length;
+      run.cb.onText(delta);
+    });
+    stream.on("thinking", (delta) => {
+      emittedThinking += delta.length;
+      run.cb.onThinking(delta);
+    });
 
     let message: Anthropic.Beta.Messages.BetaMessage;
     try {
@@ -365,6 +377,7 @@ export async function runCopilot(run: CopilotRun): Promise<CopilotHistory> {
     } catch (err) {
       // Only an unparseable streamed tool input is retried; API errors (and aborts) go to the caller.
       if (err instanceof Anthropic.APIError || run.signal.aborted || jsonRetries++ >= 2) throw err;
+      run.cb.onRetract(emittedText, emittedThinking); // the retry streams its own answer from scratch
       run.cb.onNotice("A tool call came back malformed; asking again.");
       continue;
     }
@@ -415,6 +428,7 @@ export async function streamAnalysis(opts: {
   effort: Effort;
   displayName: string;
   thresholds: Thresholds;
+  companyCap: number;
   kind: AnalysisKind;
   job: JobRow;
   description: string | null;
@@ -441,7 +455,7 @@ export async function streamAnalysis(opts: {
     {
       model: opts.model,
       max_tokens: 8000,
-      system: systemPrompt(opts.displayName, opts.thresholds),
+      system: systemPrompt(opts.displayName, opts.thresholds, opts.companyCap),
       messages: [{ role: "user", content: `${context}\n\n${ANALYSES[opts.kind].ask}` }],
       output_config: { effort: opts.effort },
       ...fallbackParams(opts.model),

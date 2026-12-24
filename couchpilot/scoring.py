@@ -10,7 +10,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from . import db
-from .config import Settings
+from .config import GUARDRAIL_CAPS, Settings
 from .filters import Filters
 from .models import Score, State
 
@@ -56,14 +56,16 @@ AUTO_APPROVED_EVENT = "auto_approved"
 def auto_approve(conn: sqlite3.Connection, settings: Settings) -> tuple[list[sqlite3.Row], list[str]]:
     """Approve high-scoring jobs without asking, within the daily and per-company caps.
 
-    Easy Apply jobs are skipped: they are never submitted automatically.
+    Easy Apply jobs are skipped: they are never submitted automatically. So are Facebook jobs: a post often hides the
+    hiring company (it could be an excluded employer) or wants the CV by email, so the user approves those by hand.
     """
     cfg = settings.profile.get("auto_apply", {})
     if not cfg.get("enabled"):
         return [], ["auto_apply is disabled in config/profile.yaml"]
     min_fit = int(cfg.get("min_fit", 85))
-    budget = int(cfg.get("max_per_day", 10)) - db.events_since(conn, AUTO_APPROVED_EVENT, db.start_of_local_day())
-    cap = int(settings.limits.get("max_apps_per_company_30d", 2))
+    max_per_day = max(0, min(int(cfg.get("max_per_day", 10)), GUARDRAIL_CAPS["apply_per_run"]))
+    budget = max_per_day - db.events_since(conn, AUTO_APPROVED_EVENT, db.start_of_local_day())
+    cap = settings.limits["max_apps_per_company_30d"]
     filters = Filters(settings)
     approved, notes = [], []
     rows = conn.execute(
@@ -79,9 +81,13 @@ def auto_approve(conn: sqlite3.Connection, settings: Settings) -> tuple[list[sql
             if r["apply_type"] == "easy_apply":
                 notes.append(f"#{r['id']}: Easy Apply, left for you")
                 continue
+            if r["source"] == "facebook" or r["apply_type"] == "manual":
+                notes.append(f"#{r['id']}: from a Facebook post, left for you to approve")
+                continue
             if reason := filters.excluded_company(r["company"]):
                 notes.append(f"#{r['id']}: {reason}")
                 continue
+            db.lock_company(conn, r["company_norm"])
             if db.approved_or_applied_count(conn, r["company_norm"], 30) >= cap:
                 notes.append(f"#{r['id']}: {r['company']} already has {cap} approved/applied in 30 days")
                 continue

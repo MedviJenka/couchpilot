@@ -1,5 +1,5 @@
 # Answers used to fill application forms. `uv run couchpilot init` copies this to config/answers.yaml (git-ignored).
-# RULE: null means unknown. If a required form question has no answer here, /job-apply marks the job
+# RULE: null means unknown. If a required form question has no answer here, /cpilot:apply marks the job
 # needs_input and moves on. It never guesses. Add the answer here and the next run retries the job.
 
 identity:

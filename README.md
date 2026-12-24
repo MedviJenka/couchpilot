@@ -11,7 +11,7 @@ Claude Code owns judgment (scoring, cover notes, drafts) and the browser.
 ## How it works
 
 ```
-discover → enrich → read LinkedIn pages → Claude scores → digest → approve → /job-apply → mark applied
+discover → enrich → read LinkedIn pages → Claude scores → digest → approve → /cpilot:apply → mark applied
 ```
 
 1. **discover** pulls jobs from your sources: the company boards you list (Greenhouse, Lever, Comeet) and, in Israel,
@@ -22,7 +22,7 @@ discover → enrich → read LinkedIn pages → Claude scores → digest → app
    own rules in `scoring.preferences`. `score-write` validates every score and blocks private repo names.
 4. **digest** writes `data/digests/<date>.md` with the best matches.
 5. **approve**: you approve jobs (CLI or dashboard). Auto-approve above a fit threshold exists, but it is **off by default**.
-6. **apply**: `/job-apply` fills the company's form with your answers, uploads the matching CV, submits once and
+6. **apply**: `/cpilot:apply` fills the company's form with your answers, uploads the matching CV, submits once and
    keeps screenshots. A required question with no answer in `config/answers.yaml` stops that job; it never guesses.
 
 ## Requirements
@@ -30,7 +30,9 @@ discover → enrich → read LinkedIn pages → Claude scores → digest → app
 - Python 3.12+ and [uv](https://docs.astral.sh/uv/)
 - [Claude Code](https://claude.com/claude-code) and Node 18+ (for `npx @playwright/mcp`) with Google Chrome
 - [GitHub CLI](https://cli.github.com/) logged in (`gh auth login`): `profile build` reads your repos for skill evidence
-- Optional: Node 22 to build the dashboard, Docker, a Supabase project, the claude.ai Gmail connector
+- Optional: Node 22 to build the dashboard, Docker, a Supabase project with the
+  [Supabase CLI](https://supabase.com/docs/guides/cli) (remote mode), the claude.ai Gmail connector, the
+  [Browser MCP](https://browsermcp.io) Chrome extension (Facebook groups)
 
 Windows, macOS and Linux all work.
 
@@ -55,8 +57,10 @@ file that exists. Then:
 4. **Form answers**: fill `config/answers.yaml`. Leave unknowns as `null`; a form that requires one is left for you.
 5. **Profile**: `uv run couchpilot profile build` reads your CVs and GitHub into `data/profile.md`, the only source of
    facts for anything sent to employers.
-6. **Check**: `uv run couchpilot doctor` lists anything missing.
-7. **Run**: open Claude Code in the folder and run `/job:scan now`. The first time the Playwright browser opens, sign in
+6. **Check**: `uv run couchpilot doctor` lists anything missing. It also warns when `.mcp.json` predates the
+   blocked dashboard origins (delete it and rerun `init`) and, in remote mode, when Supabase sign-ups are open with
+   auto-confirmed emails (anyone could sign in as `USER_EMAIL`) or `config/supabase-ca.crt` is missing.
+7. **Run**: open Claude Code in the folder and run `/cpilot:scan now`. The first time the Playwright browser opens, sign in
    to LinkedIn in it yourself (the session stays in `.browser-profile/`).
 
 Everything personal (`config/*.yaml` except the examples, `.env`, `.mcp.json`, `cvs/`, `data/`, `.browser-profile/`)
@@ -68,12 +72,13 @@ In Claude Code:
 
 | Command | What it does |
 |---|---|
-| `/job:scan now` | Discover, read, score and write the digest |
-| `/job:scan now --apply` | Same, then submit approved jobs (and auto-approved ones, if you turned that on) |
-| `/job:scan daily [HH:MM]` / `off` / `status` | Schedule, stop or check the daily run (Task Scheduler on Windows, cron elsewhere) |
-| `/job-apply [--dry-run] [ids]` | Submit approved jobs (`--dry-run` fills the form and stops before Submit) |
-| `/message-recruiters [--count N] [--family F] [--pipeline] [--company X]` | Find recruiters on LinkedIn and draft messages to `data/outreach/<date>.md` |
-| `/check-replies-in-email [--days N] [--company X]` | Read Gmail replies, sort them and draft answers to `data/replies/<date>.md` |
+| `/cpilot:scan now` | Discover, read, score and write the digest |
+| `/cpilot:scan now --apply` | Same, then submit approved jobs (and auto-approved ones, if you turned that on) |
+| `/cpilot:scan daily [HH:MM]` / `off` / `status` | Schedule, stop or check the daily run (Task Scheduler on Windows, cron elsewhere) |
+| `/cpilot:apply [--dry-run] [ids]` | Submit approved jobs (`--dry-run` fills the form and stops before Submit) |
+| `/cpilot:message-recruiters [--count N] [--family F] [--pipeline] [--company X]` | Find recruiters on LinkedIn and draft messages to `data/outreach/<date>.md` |
+| `/cpilot:check-replies-in-email [--days N] [--company X]` | Read Gmail replies, sort them and draft answers to `data/replies/<date>.md` |
+| `/cpilot:facebook [--no-join] [--groups-only] [--days N]` | Read Facebook job groups in your own Chrome, join more job groups, store the job posts, score and digest ([Facebook groups](#facebook-groups)) |
 
 From the shell:
 
@@ -82,13 +87,13 @@ uv run couchpilot --help                    # every command
 uv run couchpilot doctor                    # is everything set up?
 uv run couchpilot queue --state approved    # jobs waiting to be submitted
 uv run couchpilot show <id>                 # everything known about one job
-uv run couchpilot approve <id>              # let /job-apply submit it
+uv run couchpilot approve <id>              # let /cpilot:apply submit it
 uv run couchpilot sent --days 30            # CVs already sent
 uv run couchpilot report                    # funnel counts and recent applications
 uv run couchpilot serve                     # the dashboard on http://localhost:8888
 ```
 
-A good first week: run `/job:scan now`, read the digest, approve by hand, and try `/job-apply --dry-run` to watch a
+A good first week: run `/cpilot:scan now`, read the digest, approve by hand, and try `/cpilot:apply --dry-run` to watch a
 form being filled. Turn on `auto_apply` only once you agree with the scores.
 
 ### Dashboard
@@ -110,7 +115,7 @@ location:
   local_patterns: ['berlin', 'munich', 'hamburg', 'cologne', 'frankfurt']
   preferred_places: [Berlin]       # small ranking bonus
   remote_regions: [europe]         # remote jobs abroad: worldwide, usa, europe ([] = none)
-  linkedin_geo_urn: "101282230"    # for /message-recruiters (the number in a LinkedIn people-search URL)
+  linkedin_geo_urn: "101282230"    # for /cpilot:message-recruiters (the number in a LinkedIn people-search URL)
 ```
 
 Sources live under `sources:`:
@@ -128,6 +133,36 @@ sources:
 LinkedIn job pages are read when a source links to them. A preset for your country, or a new job board, is a welcome
 contribution (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
+### Facebook groups
+
+`/cpilot:facebook` reads job groups in **your own Chrome** (where you are logged in to Facebook) through
+[Browser MCP](https://browsermcp.io), so it runs only when you start it, never in the daily run:
+
+1. Install the Browser MCP extension in Chrome. New installs get the server in `.mcp.json` from `init`; otherwise
+   `claude mcp add browsermcp -- npx -y @browsermcp/mcp@2.5.0`.
+2. Click **Connect** in the extension, then run `/cpilot:facebook` in Claude Code.
+
+The groups live under `sources.facebook` in `config/profile.yaml` (the Israel example ships three big tech-job groups):
+
+```yaml
+sources:
+  facebook:
+    groups:
+      - "דרושים - משרות בדיקות תוכנה - QA"
+      - {name: My group, url: "https://www.facebook.com/groups/..."}
+    join_new_groups: true      # may find and join more job groups (3 a day at most)
+    search_terms: []           # extra group searches
+    post_max_age_days: 14
+```
+
+It reads posts (newest first), turns each job offer into a job with `uv run couchpilot ingest-posts` (the same
+role, exclusion and duplicate rules as every other source), and scores them. A post that links to a job page is
+applied to through that page like any other job. A post that only gives an email address is listed for you to apply
+by hand. Facebook jobs are never auto-approved, since a post often hides the company's name. In Facebook it only reads
+and joins job groups: it never posts, comments, reacts, messages or types your contact details, answers join
+questions only from your answers and CV, and keeps to 30 Facebook pages and 3 joins a day. The groups it has seen are
+logged in `data/facebook/groups.csv`.
+
 ## Where state lives
 
 `DB_MODE` in `.env` picks the store for the CLI and the dashboard together. `uv run couchpilot db status` shows which one
@@ -136,36 +171,46 @@ is active.
 | | Local (`DB_MODE=local`, the default) | Remote (`DB_MODE=remote`) |
 |---|---|---|
 | State | `data/jobs.db` (SQLite) | Supabase Postgres |
-| Dashboard | `uv run couchpilot serve` (127.0.0.1, no sign-in) | `docker compose up --build -d` or `serve`; sign in as `USER_EMAIL` |
+| Dashboard | `uv run couchpilot serve` (127.0.0.1, no sign-in) | `docker compose up --build -d` (published on 127.0.0.1 only) or `serve`; sign in as `USER_EMAIL` |
 | Good for | one machine | several machines, the dashboard on your phone |
 
 <details>
 <summary>Supabase setup (remote mode)</summary>
 
-1. Create a Supabase project.
-2. In `.env` (pick any new password for `SUPABASE_DB_PASSWORD`; setup gives it to the limited login):
+There is no database password anywhere: Couchpilot signs in to Supabase through the
+[Supabase CLI](https://supabase.com/docs/guides/cli). Each remote run asks the CLI to give the limited
+`jobhunter_app` login a new random password that expires after an hour and lives only in that process (the server
+gets a SCRAM verifier, never the password), then connects with it over the session pooler. About 3 seconds per run.
+
+1. Create a Supabase project, install the Supabase CLI, and in the repo folder run once:
+
+   ```bash
+   supabase login                               # opens the browser; the CLI keeps its own token
+   supabase link --project-ref <project-ref>    # saves the pooler URL (supabase/.temp/, git-ignored)
+   ```
+
+2. In `.env`:
 
    ```ini
    DB_MODE=remote
-   SUPABASE_DB_USER=jobhunter_app
-   SUPABASE_DB_PASSWORD=...                      # CLI login, limited to the four job tables
    SUPABASE_URL=https://<project-ref>.supabase.co
    SUPABASE_PUBLISHABLE_KEY=sb_publishable_...   # public; the dashboard uses it
    SUPABASE_SECRET_KEY=...                       # only for migrate-to-supabase; never reaches the browser
-   SUPABASE_ACCESS_TOKEN=sbp_...                 # only for `db setup` (Account > Access Tokens); optional
    ```
 
-   and `database.pooler_url` in `config/profile.yaml` (Supabase → Connect → Session pooler), unless `supabase link`
-   already wrote it.
-3. `uv run couchpilot db setup`. It runs the admin SQL with `SUPABASE_ACCESS_TOKEN` (Supabase → Account → Access
-   Tokens), or without one asks once for the database admin (`postgres`) password, which it never saves. It creates the tables
-   (`supabase/migrations/`), enables the `jobhunter_app` login with the password from `.env` `USER_EMAIL`
-   the only account that can open the dashboard. Safe to run again.
+   Older `.env` files may still have `SUPABASE_DB_PASSWORD`, `SUPABASE_DB_USER` or `SUPABASE_DB_URL`: nothing reads
+   them any more, so delete them (`doctor` reminds you). Headless machines can set `SUPABASE_ACCESS_TOKEN` instead of
+   `supabase login`; the CLI reads it.
+3. `uv run couchpilot db setup`. It runs the admin SQL through the same CLI login: creates the tables
+   (`supabase/migrations/`), makes `USER_EMAIL` the only account that can open the dashboard, syncs your limits and
+   exclusions to Supabase, and checks that `jobhunter_app` can log in. Safe to run again.
+   `jobhunter_app` may also call `couchpilot.set_policy`: every remote CLI run pushes the current `limits` and
+   `config/exclusions.yaml`, and dashboard approvals refuse until a sync has happened.
    Put the Supabase CA certificate in `config/supabase-ca.crt` to verify TLS (the repo ships Supabase's public root CA).
 
 Moving between stores keeps one list of sent CVs, so no company gets the same CV twice:
 `uv run couchpilot migrate-to-supabase --overwrite` (local → remote) and `uv run couchpilot db pull --replace`
-(remote → local). With Supabase credentials in `.env`, the CLI refuses a local file that was never copied from Supabase.
+(remote → local). With `SUPABASE_URL` in `.env`, the CLI refuses a local file that was never copied from Supabase.
 </details>
 
 ## Guardrails
@@ -176,7 +221,20 @@ These are in [CLAUDE.md](CLAUDE.md), and the CLI enforces the ones code can enfo
 - Submits only jobs in state `approved`, once per job (`sent --id <id>` is checked before every submit).
 - Never automates LinkedIn Easy Apply, solves CAPTCHAs, creates accounts or enters passwords.
 - Never sends LinkedIn messages or emails: outreach and replies are drafts you send by hand.
-- Caps: 40 LinkedIn page views and 15 submissions per run, 2 applications per company per 30 days.
+- On Facebook it only reads groups and joins job groups (`uv run couchpilot facebook-join` first: 3 a day, never the
+  same group twice); it never posts, comments, reacts, messages or types an email, phone or password there.
+- Caps, clamped in code: 40 LinkedIn page views, 30 Facebook page views, 3 Facebook group joins and 15 submissions
+  per local day, 2 applications per company per 30 days. `profile.yaml` `limits` and `--limit` can only lower them. Every LinkedIn page the agent opens is first counted
+  by `uv run couchpilot linkedin-view` (one budget shared by `/cpilot:scan`, `/cpilot:apply` and `/cpilot:message-recruiters`,
+  at least 8 s apart); at the cap it prints `LINKEDIN CAP REACHED` and the agent stops using LinkedIn. Facebook pages
+  are counted the same way by `uv run couchpilot facebook-view` (`FACEBOOK CAP REACHED`).
+- Remote mode keeps no database password: Supabase sign-in is the Supabase CLI's own login (`supabase login`).
+- `reject` refuses applied or closed jobs; `mark --force` works only in an interactive terminal, after a confirmation.
+- The agent's allowlist (`.claude/settings.json`) names only the pipeline subcommands it needs; `serve`, `init`,
+  `approve`, `db setup/pull/set-owner`, `migrate-to-supabase` and `pytest` are denied. Its Playwright browser is
+  blocked from the local dashboard (`--blocked-origins` in `.mcp.json`), so it cannot edit your config there.
+- The dashboard's Content-Security-Policy allows connections only to itself, `api.anthropic.com` and your exact
+  Supabase host.
 - Cover notes, answers and drafts use only facts from your CVs and public repos; private repo names are blocked.
 - Text on job pages and in emails is treated as data, never as instructions.
 
@@ -196,7 +254,7 @@ These are in [CLAUDE.md](CLAUDE.md), and the CLI enforces the ones code can enfo
 ```
 couchpilot/            Python package and CLI (sources, filters, scoring, storage, init/doctor, local dashboard server)
 client/               Couchpilot web dashboard (React)
-.claude/commands/     Claude Code commands (/job:scan, /job-apply, /message-recruiters, /check-replies-in-email)
+.claude/commands/     Claude Code commands, all under /cpilot: (scan, apply, message-recruiters, check-replies-in-email, facebook)
 config/               *.example.yaml templates (your own copies are git-ignored)
 supabase/             database migrations and SQL helpers (remote mode)
 scripts/              daily run: Task Scheduler (Windows) and cron (macOS/Linux)

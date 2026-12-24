@@ -27,10 +27,22 @@ ENV DB_MODE=$DB_MODE \
 
 RUN npm run build
 
+# The CSP's connect-src names the exact Supabase origin (no *.supabase.co). The host is validated before it goes into
+# the nginx config, so a crafted SUPABASE_URL cannot inject directives.
+RUN set -eu; connect=""; \
+    if [ -n "$SUPABASE_URL" ]; then \
+      host=$(printf '%s' "$SUPABASE_URL" | sed -n 's#^https://\([A-Za-z0-9.-]*\(:[0-9]\{1,5\}\)\{0,1\}\)/\{0,1\}$#\1#p'); \
+      if [ -z "$host" ]; then echo "SUPABASE_URL must be https://<host>[:port] with no path: $SUPABASE_URL" >&2; exit 1; fi; \
+      connect="https://$host wss://$host "; \
+    fi; \
+    sed "s#__SUPABASE_CONNECT__#$connect#" security-headers.conf > /app/security-headers.rendered.conf; \
+    ! grep -q '__SUPABASE_CONNECT__' /app/security-headers.rendered.conf
+
 # ---- serve ----------------------------------------------------------------------------------------------------------
 FROM nginxinc/nginx-unprivileged:1.28-alpine AS serve
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/security-headers.rendered.conf /etc/nginx/security-headers.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 
 USER nginx

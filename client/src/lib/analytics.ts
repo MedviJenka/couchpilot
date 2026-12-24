@@ -203,7 +203,7 @@ export function companyStats(rows: JobRow[], t: Thresholds, period: Period): Com
   return [...map.values()].filter((c) => c.matches > 0).sort((a, b) => b.matches - a.matches || b.best - a.best);
 }
 
-/** Per-company use of the "2 applications per 30 days" cap, for companies with a CV sent in the last 30 days. */
+/** Per-company use of the "N applications per 30 days" cap, for companies with a CV sent in the last 30 days. */
 export interface CapRow {
   company: string;
   norm: string;
@@ -213,7 +213,7 @@ export interface CapRow {
   freesOn: Date | null;
 }
 
-export function companyCaps(rows: JobRow[], cap = 2): CapRow[] {
+export function companyCaps(rows: JobRow[], cap: number): CapRow[] {
   const since = Date.now() - 30 * DAY;
   const map = new Map<string, CapRow>();
   for (const r of rows) {

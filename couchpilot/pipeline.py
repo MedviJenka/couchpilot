@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -14,10 +15,10 @@ import httpx
 from . import db
 from .config import Settings
 from .filters import Filters, normalize_company
-from .models import OPEN_STATES, DescriptionIn, RawJob, State
+from .models import OPEN_STATES, DescriptionIn, FacebookPostIn, RawJob, State
 from .sources import ats, techmap
 from .text import normalize_title
-from .urls import canonical_url, detect_ats
+from .urls import canonical_url, detect_ats, is_facebook, linkedin_job_id, unwrap_link
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ def merge_sources(board_jobs: list[RawJob], csv_jobs: list[RawJob]) -> list[RawJ
 
 def _insert(conn: sqlite3.Connection, job: RawJob, url: str, verdict, ts: str) -> int:
     ats_name = detect_ats(url)
-    apply_type = "direct" if ats_name in {"comeet", "lever", "greenhouse"} else None
+    apply_type = "direct" if ats_name in {"comeet", "lever", "greenhouse"} else job.apply_type
     cur = conn.execute(
         """INSERT INTO jobs(url, source, ats, company, company_norm, title, title_norm, level, city, category,
                workplace, linkedin_id, apply_url, apply_type, description, role_family, prerank, state,
@@ -85,9 +86,9 @@ def upsert(
     report: DiscoverReport,
     known: tuple[dict[str, int], dict[str, int]] | None = None,
     seen_ids: list[int] | None = None,
-) -> None:
-    """Store one job. With `known` (from db.known_jobs) and `seen_ids`, lookups and last_seen updates are batched
-    by the caller, which matters on a remote database."""
+) -> tuple[int, bool]:
+    """Store one job; returns (its id, whether it was new). With `known` (from db.known_jobs) and `seen_ids`,
+    lookups and last_seen updates are batched by the caller, which matters on a remote database."""
     ts = db.now()
     url = canonical_url(job.url)
     if known is not None:
@@ -104,7 +105,7 @@ def upsert(
         else:
             conn.execute("UPDATE jobs SET last_seen = ? WHERE id = ?", (ts, existing_id))
         report.updated += 1
-        return
+        return existing_id, False
 
     verdict = filters.evaluate(job)
     if verdict.state in (State.CANDIDATE, State.DESCRIBED):
@@ -137,13 +138,14 @@ def upsert(
     if verdict.reason and verdict.reason.startswith("excluded company"):
         report.excluded.append((job.company, job.title, verdict.reason))
         db.log_event(conn, "excluded", job_id, verdict.reason)
+    return job_id, True
 
 
-def close_stale(conn: sqlite3.Connection, settings: Settings, sources: set[str]) -> int:
+def close_stale(conn: sqlite3.Connection, settings: Settings, sources: set[str], days: int | None = None) -> int:
     """Close open jobs from the given sources that have not been listed for a few days."""
     if not sources:
         return 0
-    days = int(settings.limits.get("close_after_unseen_days", 3))
+    days = int(settings.limits.get("close_after_unseen_days", 3)) if days is None else days
     states = tuple(s.value for s in OPEN_STATES)
     srcs = tuple(sorted(sources))
     rows = conn.execute(
@@ -308,4 +310,94 @@ def ingest_descriptions(conn: sqlite3.Connection, settings: Settings, items: lis
                 info["apply_url"] = item.apply_url
             state = apply_description(conn, filters, row, info)
             out.append(f"#{item.id}: {state}")
+    return out
+
+
+# ---- Facebook group posts (/cpilot:facebook) --------------------------------------------------------------------
+FACEBOOK_SOURCE = "facebook"
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def facebook_settings(settings: Settings) -> dict[str, Any]:
+    """`sources.facebook` in profile.yaml: the groups (names or {name, url}), with defaults."""
+    raw = (settings.profile.get("sources") or {}).get("facebook") or {}
+    groups = []
+    for g in raw.get("groups") or []:
+        if isinstance(g, str) and g.strip():
+            groups.append({"name": g.strip(), "url": None})
+        elif isinstance(g, dict) and str(g.get("name") or g.get("url") or "").strip():
+            groups.append({"name": str(g.get("name") or "").strip() or None, "url": g.get("url") or None})
+    return {
+        "groups": groups,
+        "join_new_groups": bool(raw.get("join_new_groups", True)),
+        "search_terms": [str(t) for t in raw.get("search_terms") or [] if str(t).strip()],
+        "post_max_age_days": int(raw.get("post_max_age_days", 14)),
+    }
+
+
+def facebook_job(post: FacebookPostIn) -> tuple[RawJob | None, str | None]:
+    """The job a post describes, or (None, why it was skipped).
+
+    The job's identity is the link to the job page when the post has one (so it merges with the same job from
+    another source and /cpilot:apply opens that page); otherwise the post itself, and the job is applied to by hand
+    (apply_type manual: by email, or as the post says).
+    """
+    post_url = unwrap_link(post.post_url)
+    if not post_url.startswith("https://") or not is_facebook(post_url):
+        return None, f"post_url is not a facebook.com link: {post.post_url[:120]}"
+    if post.role_index > 1:
+        post_url += ("&" if "?" in post_url else "?") + f"cp_role={post.role_index}"
+    job_url = unwrap_link(post.job_url) if post.job_url else None
+    if job_url and (not job_url.startswith(("https://", "http://")) or is_facebook(job_url)):
+        job_url = None  # a link to another Facebook page is not a job page
+    email = (post.email or "").strip().lower() or None
+    if email and not _EMAIL.fullmatch(email):
+        return None, f"email {email!r} is not an address"
+    company = (post.company or "").strip()
+    poster = (post.poster or "").strip()
+    if not company and not poster:
+        return None, "neither the company nor the poster is known"
+    where = f" in \u201c{post.group}\u201d" if post.group else ""
+    by = f" by {poster}" if poster else ""
+    header = f"Facebook post{where}{by}: {canonical_url(post_url)}"
+    if not company:
+        header += "\nThe post does not name the hiring company."
+    if email:
+        header += f"\nApply by email: {email}"
+    url = job_url or post_url
+    return RawJob(
+        source=FACEBOOK_SOURCE,
+        company=company or f"{poster} (company not named)",
+        title=post.title.strip(),
+        url=url,
+        city=post.city,
+        workplace=post.workplace,
+        description=f"{header}\n\n{post.text.strip()}",
+        apply_url=None if job_url else (f"mailto:{email}" if email else None),
+        apply_type=None if job_url else "manual",
+        linkedin_id=linkedin_job_id(url),
+    ), None
+
+
+def ingest_posts(conn: sqlite3.Connection, settings: Settings, posts: list[FacebookPostIn]) -> list[str]:
+    """Store the jobs Claude read in Facebook groups, through the same filters, exclusions and dedup as discover.
+    Facebook jobs not seen again for `post_max_age_days` are closed."""
+    filters = Filters(settings)
+    report = DiscoverReport()
+    out = []
+    with db.transaction(conn):
+        known = db.known_jobs(conn)
+        for post in posts:
+            job, problem = facebook_job(post)
+            if job is None:
+                out.append(f"SKIPPED {post.post_url[:120]}: {problem}")
+                continue
+            job_id, new = upsert(conn, filters, job, settings, report, known)
+            row = db.get_job(conn, job_id)
+            what = row["state"] + (f" ({row['state_reason']})" if row["state_reason"] else "")
+            out.append(f"#{job_id}: {'new, ' if new else 'already known, '}{what}: {row['company']}: {row['title']}")
+        closed = close_stale(conn, settings, {FACEBOOK_SOURCE}, facebook_settings(settings)["post_max_age_days"])
+        db.log_event(conn, "facebook_ingest", detail={"posts": len(posts), "new": report.new, "closed": closed})
+    out.append(f"Posts {len(posts)}: new jobs {report.new} {dict(report.states)}, already known {report.updated}, "
+               f"old Facebook jobs closed {closed}.")
     return out

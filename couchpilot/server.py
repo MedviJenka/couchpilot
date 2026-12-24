@@ -24,17 +24,17 @@ needs a JSON body from a loopback origin, so another web site cannot post decisi
 from __future__ import annotations
 
 import base64
-import contextlib
 import json
 import logging
 import os
 import re
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import config, configfile, db, decisions, envfile
+from . import config, configfile, db, decisions, envfile, policy, supabase_cli
 from .config import CONFIG_DIR, ROOT, ConfigError, DbMode, Settings, load_settings, user_email
 
 log = logging.getLogger(__name__)
@@ -52,11 +52,28 @@ APP_COLUMNS = "id, job_id, status, company_norm, cv_variant, evidence, note, cre
 EVENT_COLUMNS = "id, ts, job_id, event, detail"
 
 # Same policy as client/nginx.conf. Python's mimetypes reads the Windows registry, which can call .js text/plain.
-CSP = (
+CSP_TEMPLATE = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
-    "font-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.anthropic.com; "
+    "font-src 'self' data:; connect-src 'self' {supabase}https://api.anthropic.com; "
     "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 )
+SETTINGS_FILES = ("profile.yaml", "roles.yaml", "exclusions.yaml")
+
+
+def csp(mode: DbMode) -> str:
+    """connect-src names only the project in SUPABASE_URL (remote), never every *.supabase.co project."""
+    supabase = ""
+    if mode == "remote":
+        url = urlsplit(os.environ.get("SUPABASE_URL", "").strip())
+        try:
+            host = url.hostname if url.scheme == "https" and url.port is None else None
+        except ValueError:
+            host = None
+        if host and re.fullmatch(r"[a-z0-9.-]+", host):
+            supabase = f"https://{host} wss://{host} "
+    return CSP_TEMPLATE.format(supabase=supabase)
+
+
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -103,13 +120,14 @@ def _rows(conn, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
-def dataset(conn, events: int = 1500) -> dict[str, Any]:
+def dataset(conn, settings: Settings, events: int = 1500) -> dict[str, Any]:
     latest = _rows(conn, f"SELECT {EVENT_COLUMNS} FROM events ORDER BY id DESC LIMIT ?", (events,))
     return {
         "jobs": _rows(conn, f"SELECT {JOB_COLUMNS} FROM jobs ORDER BY id"),
         "scores": _rows(conn, f"SELECT {SCORE_COLUMNS} FROM scores ORDER BY job_id"),
         "applications": _rows(conn, f"SELECT {APP_COLUMNS} FROM applications ORDER BY id"),
         "events": latest[::-1],
+        "policy": {"max_apps_per_company_30d": settings.limits["max_apps_per_company_30d"]},
     }
 
 
@@ -161,8 +179,34 @@ class CouchpilotServer(ThreadingHTTPServer):
         self.db_path = db_path
         self.dist = dist.resolve()
         self.runtime = runtime
-        self.settings = settings
+        self._settings = settings
+        self._settings_lock = threading.Lock()
+        self._settings_stamp = self._config_stamp()
         super().__init__(("127.0.0.1", port), Handler)
+
+    def _config_stamp(self) -> tuple[int | None, ...]:
+        stamps = []
+        for name in SETTINGS_FILES:
+            try:
+                stamps.append((self.config_dir / name).stat().st_mtime_ns)
+            except OSError:
+                stamps.append(None)
+        return tuple(stamps)
+
+    @property
+    def settings(self) -> Settings:
+        """Reloaded whenever a config/*.yaml changed (Config page or a hand edit), so approvals never use stale
+        exclusions or caps. While a file is missing or invalid, the previous settings stay."""
+        with self._settings_lock:
+            stamp = self._config_stamp()
+            if stamp != self._settings_stamp:
+                self._settings_stamp = stamp
+                config.settings.cache_clear()
+                try:
+                    self._settings = load_settings(self.config_dir, self._settings.root)
+                except ConfigError as e:
+                    log.warning("config not reloaded, keeping the previous settings: %s", e)
+            return self._settings
 
     def open(self):
         if self.db_path is None:
@@ -244,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
         conn = self.server.open()
         try:
             if path == "/api/dataset":
-                body: Any = dataset(conn, _int(one("events"), 1500, 1, 5000))
+                body: Any = dataset(conn, self.server.settings, _int(one("events"), 1500, 1, 5000))
             elif path == "/api/jobs":
                 ids = [int(x) for x in (one("ids") or "").split(",") if x.strip().isdigit()][:500]
                 if not ids:
@@ -292,12 +336,20 @@ class Handler(BaseHTTPRequestHandler):
             return
         except configfile.ConfigConflict as e:
             raise ApiError(409, str(e)) from None
-        config.settings.cache_clear()
-        # approve / reject read the limits and exclusions: use the new ones right away. While profile, roles and
-        # exclusions are not all there yet, decisions keep the previous settings.
-        with contextlib.suppress(ConfigError):
-            self.server.settings = load_settings(cfg_dir, self.server.settings.root)
-        self._json(200, {"saved": True, "file": saved})
+        response: dict[str, Any] = {"saved": True, "file": saved}
+        settings = self.server.settings  # picks up the new file through its mtime
+        if self.server.mode == "remote" and str(body.get("name")).removesuffix(".yaml") in ("profile", "exclusions"):
+            # The dashboard's remote approvals read the cap and exclusions from couchpilot.policy.
+            try:
+                conn = supabase_cli.connect_app()  # the Supabase CLI login; no password
+                try:
+                    policy.push(conn, settings)
+                finally:
+                    conn.close()
+            except Exception as e:
+                log.exception("policy push to Supabase failed")
+                response["warning"] = f"Saved, but the Supabase policy was not updated ({type(e).__name__}); save again."
+        self._json(200, response)
 
     def _json_body(self, max_bytes: int = 4096) -> dict[str, Any]:
         """Writes come only from this dashboard: JSON content type (a cross-site form cannot send it without a CORS
@@ -344,7 +396,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", csp(self.server.mode))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")

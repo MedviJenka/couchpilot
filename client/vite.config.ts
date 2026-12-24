@@ -12,9 +12,11 @@ declare const atob: (data: string) => string; // a Node global; this config has 
 const REPO_ROOT = "..";
 
 /**
- * Production Content-Security-Policy. The page may only talk to its own origin (`couchpilot serve`'s /api in local mode),
- * Supabase (REST + Realtime) and the Claude API, so an injected script could not ship the viewer's Claude key or
- * session anywhere else. Dev mode skips it: Vite's HMR preamble is an inline script.
+ * Production Content-Security-Policy, as a <meta> fallback. The exact Supabase host is not baked in (the same dist is
+ * served by `couchpilot serve`, which may point at another project later), so this alone would let a script reach any
+ * *.supabase.co project. The real guard is the header CSP sent by nginx and couchpilot serve, which names only the
+ * configured project's origin: browsers enforce both policies, so the effective connect-src is that exact host plus
+ * the Claude API. Dev mode skips it: Vite's HMR preamble is an inline script.
  */
 function contentSecurityPolicy(): Plugin {
   const csp = [

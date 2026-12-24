@@ -36,6 +36,6 @@ supabase.crt
 client/node_modules/
 client/dist/
 
-# backups the dashboard Config page keeps of your config
-config/*.bak
+# backups of your config: the dashboard Config page's <name>.yaml.bak and any you make by hand (<name>.yaml.bak-<date>)
+config/*.bak*
 config/*.tmp

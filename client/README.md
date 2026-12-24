@@ -54,11 +54,14 @@ Docker, remote mode only (no database container: Supabase is remote; with `DB_MO
 points you to `couchpilot serve`):
 
 ```bash
-docker compose up --build -d             # http://localhost:8888  (COUCHPILOT_PORT to change)
+docker compose up --build -d             # http://localhost:8888, loopback only  (COUCHPILOT_PORT to change)
 ```
 
 The image is a static build served by unprivileged nginx (read-only root filesystem, all capabilities dropped,
-security headers and a strict CSP, `/healthz` for the health check). `couchpilot serve` sends the same headers.
+security headers and a strict CSP, `/healthz` for the health check). The port is published on 127.0.0.1 only:
+`/couchpilot.json` carries `USER_EMAIL` and must not be on the LAN. The CSP's `connect-src` names only this site,
+`api.anthropic.com` and the exact origin of `SUPABASE_URL` (rendered into the nginx config at build time, never
+`*.supabase.co`; rebuild after changing it). `couchpilot serve` sends the same headers.
 
 Development: `npm run dev` (http://localhost:5173). In local mode run `uv run couchpilot serve` next to it; Vite
 proxies `/api` to it.
@@ -67,7 +70,7 @@ proxies `/api` to it.
 
 The job tables are closed to the publishable key. The dashboard migration opens them, read-only, to **one owner**:
 
-1. `uv run couchpilot db setup` (with `SUPABASE_ACCESS_TOKEN` in `.env`, or the `postgres` password typed once) applies the migrations, including
+1. `uv run couchpilot db setup` (through the Supabase CLI login: `supabase login` and `supabase link` once; no password) applies the migrations, including
    `supabase/migrations/20261208000000_couchpilot_dashboard.sql`, and does step 2 too. The dashboard migration adds:
    - `couchpilot.owner`, a single row holding the owner's email (not exposed over the API, never in git);
    - `SELECT` on `jobs`, `scores`, `applications`, `events` for the signed-in owner only (RLS);
@@ -115,7 +118,8 @@ Supabase (`uv run couchpilot db pull --replace`).
 - Settings → paste a key → **Test & save** (a free `models.retrieve` call). The key stays in this tab
   (sessionStorage) unless you turn on "Remember on this device" (localStorage).
 - Requests go straight from the browser to `api.anthropic.com` (`dangerouslyAllowBrowser`), billed to the key's
-  account; it never passes through `couchpilot serve`. The CSP allows only this site, Supabase and the Claude API.
+  account; it never passes through `couchpilot serve`. The CSP allows only this site, your exact Supabase project and
+  the Claude API.
 - Default model Claude Opus 5.5 (Sonnet 5.5 and Haiku 5.5 selectable), adaptive thinking, effort low/medium/high.
   Opus and Sonnet requests opt into the server-side refusal fallback (`fallbacks: "default"`).
 - Claude's tools are read-only and run in the page over the loaded data. Posting text is wrapped as untrusted

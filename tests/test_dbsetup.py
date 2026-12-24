@@ -1,28 +1,12 @@
-import json
-from urllib.parse import unquote, urlsplit
+import base64
+import hashlib
+import hmac
 
-import httpx
 import pytest
 
-from couchpilot import dbsetup
+from couchpilot import config, dbsetup
 
 REF = "abcdefghijklmnopqrst"
-
-
-def test_admin_url_pooler_swaps_role_keeps_ref_host_and_tls():
-    app = "postgresql://jobhunter_app.abcref:app-pw@pooler.example.test:5432/postgres?sslmode=require"
-    url = dbsetup.admin_url(app, "adm:in/p@ss")
-    parts = urlsplit(url)
-    assert parts.username == "postgres.abcref"
-    assert unquote(parts.password or "") == "adm:in/p@ss"
-    assert parts.hostname == "pooler.example.test" and parts.port == 5432
-    assert parts.path == "/postgres" and parts.query == "sslmode=require"
-    assert "app-pw" not in url
-
-
-def test_admin_url_direct_host_uses_plain_postgres():
-    url = dbsetup.admin_url("postgresql://jobhunter_app:x@db.example.test/postgres", "pw")
-    assert urlsplit(url).username == "postgres"
 
 
 def test_migration_files_are_ordered_and_named(tmp_path):
@@ -74,45 +58,59 @@ def test_literal_quotes_and_rejects_nul():
 
 
 def test_project_ref():
-    assert dbsetup.project_ref(f"https://{REF}.supabase.co/") == REF
-    with pytest.raises(dbsetup.SetupError):
-        dbsetup.project_ref("https://example.test")
+    assert config.ref_from_url(f"https://{REF}.supabase.co/") == REF
+    with pytest.raises(config.ConfigError):
+        config.ref_from_url("https://example.test")
 
 
-def _api(status, body):
-    seen = {}
-
-    def handler(request):
-        seen["auth"] = request.headers["Authorization"]
-        seen["url"] = str(request.url)
-        seen["body"] = json.loads(request.content)
-        return httpx.Response(status, json=body)
-
-    client = httpx.Client(base_url=dbsetup.MANAGEMENT_API, transport=httpx.MockTransport(handler))
-    return dbsetup.api_query("sbp_token", REF, client), seen
+def test_cli_query_returns_tuples_in_column_order(monkeypatch):
+    seen = []
+    monkeypatch.setattr(dbsetup.supabase_cli, "query", lambda sql: seen.append(sql) or [{"b": 2, "a": 1}])
+    assert dbsetup.cli_query("SELECT 2 AS b, 1 AS a") == [(2, 1)]
+    assert seen == ["SELECT 2 AS b, 1 AS a"]
 
 
-def test_api_query_posts_sql_and_returns_rows():
-    q, seen = _api(201, [{"version": "1"}, {"version": "2"}])
-    assert q("SELECT 1") == [("1",), ("2",)]
-    assert seen["auth"] == "Bearer sbp_token"
-    assert seen["url"].endswith(f"/v1/projects/{REF}/database/query")
-    assert seen["body"] == {"query": "SELECT 1"}
+@pytest.fixture
+def fixture_settings(monkeypatch, settings):
+    monkeypatch.setattr(dbsetup, "settings", lambda: settings)
 
 
-def test_api_query_errors_are_readable():
-    q, _ = _api(401, {"message": "Unauthorized"})
-    with pytest.raises(dbsetup.SetupError, match="ACCESS_TOKEN"):
-        q("SELECT 1")
-    q, _ = _api(400, {"message": "syntax error at or near x"})
-    with pytest.raises(dbsetup.SetupError, match="syntax error"):
-        q("x")
-
-
-def test_run_sets_app_password_only_when_login_fails():
+def test_run_sets_the_owner_and_checks_the_app_login_without_a_password(fixture_settings):
     q, log = _fake([])
-    out = list(dbsetup.run(q, "pw", "me@x.test", lambda: True))
-    assert "App login: works" in out and not any("WITH LOGIN PASSWORD" in s for s in log)
+    logins = []
+    out = list(dbsetup.run(q, "me@x.test", lambda: logins.append(1)))
+    assert logins == [1] and out[-1].startswith("App login: works")
+    assert "Dashboard owner: me@x.test" in out
+    assert not any("PASSWORD" in sql for sql in log)  # setup never sets one: each run mints its own
+
+
+def test_run_stops_when_the_app_login_fails(fixture_settings):
+    def fail():
+        raise dbsetup.SetupError("Cannot connect to Supabase as jobhunter_app")
+
+    q, _ = _fake([])
+    with pytest.raises(dbsetup.SetupError, match="jobhunter_app"):
+        list(dbsetup.run(q, None, fail))
+
+
+def test_run_pushes_policy_after_migrations(fixture_settings):
     q, log = _fake([])
-    list(dbsetup.run(q, "p'w", None, lambda: False))
-    assert "ALTER ROLE jobhunter_app WITH LOGIN PASSWORD 'p''w'" in log
+    out = list(dbsetup.run(q, None, lambda: None))
+    assert "Limits and exclusions: copied from config/*.yaml" in out
+    assert any(s.startswith("SELECT couchpilot.set_policy(") for s in log)
+
+
+def test_scram_verifier_matches_rfc_5802():
+    verifier = dbsetup.scram_verifier("s3cret pässword")
+    method, _, rest = verifier.partition("$")
+    params, _, keys = rest.partition("$")
+    iterations, salt_b64 = params.split(":")
+    stored_b64, server_b64 = keys.split(":")
+    assert method == "SCRAM-SHA-256" and iterations == "4096"
+    salt = base64.b64decode(salt_b64)
+    assert len(salt) == 16
+    salted = hashlib.pbkdf2_hmac("sha256", "s3cret pässword".encode(), salt, 4096)
+    client_key = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
+    assert base64.b64decode(stored_b64) == hashlib.sha256(client_key).digest()
+    assert base64.b64decode(server_b64) == hmac.new(salted, b"Server Key", hashlib.sha256).digest()
+    assert dbsetup.scram_verifier("s3cret pässword") != verifier  # a fresh salt every time

@@ -11,17 +11,24 @@ Pick the mode from the first argument (default `now`).
 
 ## `now`: scan right now
 Run steps 1–6 below. Skip step 2 with `--no-linkedin`. Step 5 runs **only with `--apply`**; without it nothing is
-submitted and the user approves from the digest. The daily scheduled run is `/job:scan now --apply`.
+submitted and the user approves from the digest. The daily scheduled run is `/cpilot:scan now --apply`.
 
 ### 1. Discover and fetch descriptions
 Run `uv run couchpilot discover`, then `uv run couchpilot enrich`. Keep their summary lines for the final report.
 
 ### 2. Read LinkedIn postings (skip if `--no-linkedin`)
 Get the queue: `uv run couchpilot queue --state needs-description --source linkedin --json`. It is already
-capped at the per-run page-view limit and ordered best-first.
+capped at today's remaining LinkedIn page views and ordered best-first. LinkedIn views are one budget per local day,
+shared by this step, `/cpilot:apply` and `/cpilot:message-recruiters`.
 
 For each item, in order:
-1. `browser_navigate` to `item.url`.
+0. Run `uv run couchpilot linkedin-view --job <id>` immediately before opening the page. It waits out the minimum gap
+   since the previous view and logs this one. If it prints `LINKEDIN CAP REACHED`, **stop reading LinkedIn for this
+   run** and go on to step 3.
+1. Open `item.url` in a **new tab** (`browser_tabs` with `action: "new"` and `url`), never `browser_navigate` in
+   the current one, so the user can review earlier postings without pressing Back. If the user closes a tab
+   (the page goes blank, or the browser reports no open page) before you have read it, the user has judged the job
+   not relevant: run `uv run couchpilot reject <id>`, skip it and go on.
 2. `browser_evaluate` with the extractor function below.
 3. If `blocked` is true (login wall, checkpoint, CAPTCHA, "unusual activity"), **stop reading LinkedIn for
    this run**. Note "LinkedIn needs a manual login in the Playwright browser" for the final report, and go on to step 3.
@@ -31,7 +38,8 @@ For each item, in order:
    - `apply_type` is `closed` if `closed` is true, `easy_apply` if `easy_apply` is true, `external` if
      `apply_button` is non-empty, otherwise `unknown`.
    - `apply_url` stays null. It is only known after clicking, and this step never clicks Apply.
-6. Wait a random 8–20 seconds (`browser_wait_for` with `time`) before the next page.
+6. Wait a random 8–20 seconds (`browser_wait_for` with `time`) before the next page (`linkedin-view` enforces the
+   8 s minimum, never skip the random wait).
 
 After every 10 items, and at the end, Write the collected objects as a JSON list to
 `data/tmp/linkedin-<HHMMSS>.json`, then run `uv run couchpilot ingest-description --file <that file>`.
@@ -47,13 +55,26 @@ Extractor for `browser_evaluate`:
   const blocked = /authwall|checkpoint|login|signup|captcha/i.test(path) ||
     !!q("form.login__form, .authwall-join-form, #captcha-internal, iframe[src*='captcha']");
   const top = q(".job-details-jobs-unified-top-card__container--two-pane, .jobs-unified-top-card, .top-card-layout, .job-view-layout") || document.body;
+  // Class-based selectors first; LinkedIn's newer layout has none of them, so fall back to the "About the job" block.
+  const aboutJob = () => {
+    const hs = [...document.querySelectorAll("h1,h2,h3,span,div")]
+      .filter((e) => /^(About the job|אודות המשרה)$/i.test(e.innerText?.trim()));
+    for (const h of hs) {
+      let el = h;
+      for (let i = 0; i < 6 && el; i++) { el = el.parentElement; const tx = t(el); if (tx.length > 300) return tx; }
+    }
+    return "";
+  };
   const description = t(q("#job-details")) || t(q(".jobs-description__content")) || t(q(".jobs-box__html-content")) ||
-    t(q(".show-more-less-html__markup")) || t(q(".description__text"));
-  const btn = q(".jobs-apply-button--top-card button, button.jobs-apply-button, .jobs-apply-button, .jobs-s-apply button");
+    t(q(".show-more-less-html__markup")) || t(q(".description__text")) || aboutJob();
+  const btn = q(".jobs-apply-button--top-card button, button.jobs-apply-button, .jobs-apply-button, .jobs-s-apply button") ||
+    [...document.querySelectorAll("button,a")].find((b) =>
+      /^(Easy Apply|Apply|הגשת מועמדות|הגשה קלה)/i.test((b.innerText || b.getAttribute("aria-label") || "").trim()));
   const apply_button = btn ? (t(btn) || btn.getAttribute("aria-label") || "apply") : "";
   const easy_apply = /easy apply|הגשה קלה|הגשת מועמדות קלה/i.test(apply_button + " " + (btn?.getAttribute("aria-label") || ""));
   const closed = !btn && /no longer accepting applications|לא מקבל(ת)? מועמדויות/i.test(t(top) + " " + description.slice(0, 500));
-  const company = t(q(".job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, .topcard__org-name-link"));
+  const company = t(q(".job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, .topcard__org-name-link")) ||
+    (document.title.split("|")[1] || "").trim();
   const meta = t(top).slice(0, 600);
   const wp = (meta.match(/\b(Remote|Hybrid|On-site)\b/) || [])[1] || null;
   return { url: location.href, blocked, closed, company, workplace: wp, meta, apply_button, easy_apply,
@@ -103,7 +124,7 @@ Run `uv run couchpilot digest`.
 
 ### 5. Auto-apply (only with `--apply`)
 Run `uv run couchpilot auto-approve`. If `uv run couchpilot queue --state approved --json` returns anything
-(auto-approved or approved by the user earlier), Read `.claude/commands/job-apply.md` and follow it for those jobs
+(auto-approved or approved by the user earlier), Read `.claude/commands/cpilot/apply.md` and follow it for those jobs
 (real submissions, not a dry run). Then run `uv run couchpilot digest` again.
 
 ### 6. Report
@@ -121,7 +142,7 @@ Report in a few lines:
 - **macOS / Linux:** `sh scripts/schedule-cron.sh install <HH:MM>` (default `12:30`). The crontab line runs
   `scripts/daily.sh`.
 
-Both run `/job:scan now --apply` (scan, then submit approved jobs and, if `auto_apply.enabled`, jobs at or above
+Both run `/cpilot:scan now --apply` (scan, then submit approved jobs and, if `auto_apply.enabled`, jobs at or above
 `auto_apply.min_fit`). Report the time it was registered for and the log folder `data/logs/`.
 
 ## `off`: stop the daily scan

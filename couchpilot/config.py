@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from dataclasses import dataclass, field
@@ -44,6 +45,36 @@ class ConfigError(RuntimeError):
     """A missing or invalid setting in .env / config/*.yaml."""
 
 
+# CLAUDE.md guardrail 7 ("Pace and caps"): profile.yaml may lower these, never raise them.
+GUARDRAIL_CAPS = {
+    "linkedin_page_views_per_run": 40,
+    "apply_per_run": 15,
+    "max_apps_per_company_30d": 2,
+    "facebook_page_views_per_day": 30,
+    "facebook_group_joins_per_day": 3,
+}
+MIN_PAGE_WAIT_SECONDS = 8  # between two LinkedIn pages, and between two Facebook pages
+MIN_LINKEDIN_WAIT_SECONDS = MIN_PAGE_WAIT_SECONDS
+CV_SUFFIXES = (".pdf", ".docx")
+
+
+def _clamp_int(value: Any, cap: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return cap
+    return max(0, min(n, cap))
+
+
+def _wait_range(value: Any) -> list[float]:
+    lo, hi = MIN_LINKEDIN_WAIT_SECONDS, 20.0
+    if isinstance(value, list | tuple) and len(value) == 2:
+        with contextlib.suppress(TypeError, ValueError):
+            lo, hi = float(value[0]), float(value[1])
+    lo = max(lo, MIN_LINKEDIN_WAIT_SECONDS)
+    return [lo, max(hi, lo)]
+
+
 @dataclass(frozen=True)
 class Settings:
     profile: dict[str, Any]
@@ -53,7 +84,13 @@ class Settings:
 
     @property
     def limits(self) -> dict[str, Any]:
-        return self.profile.get("limits", {})
+        """profile.yaml `limits` with the guardrail caps always present and never above GUARDRAIL_CAPS."""
+        raw = self.profile.get("limits") or {}
+        out = dict(raw) if isinstance(raw, dict) else {}
+        for key, cap in GUARDRAIL_CAPS.items():
+            out[key] = _clamp_int(out.get(key, cap), cap)
+        out["linkedin_wait_seconds"] = _wait_range(out.get("linkedin_wait_seconds"))
+        return out
 
     @property
     def scoring(self) -> dict[str, Any]:
@@ -64,7 +101,11 @@ class Settings:
         return self.profile.get("cvs", {})
 
     def cv_path(self, variant: str) -> Path:
-        return (self.root / self.cv_variants[variant]).resolve()
+        """The CV file; it must be a .pdf/.docx inside <root>/cvs so a bad config can never upload another file."""
+        path = (self.root / self.cv_variants[variant]).resolve()
+        if not path.is_relative_to((self.root / "cvs").resolve()) or path.suffix.lower() not in CV_SUFFIXES:
+            raise ConfigError(f"CV {variant!r} is {path}; CVs must be .pdf or .docx files inside cvs/")
+        return path
 
     @property
     def families(self) -> dict[str, dict[str, Any]]:
@@ -135,8 +176,88 @@ def db_mode() -> DbMode:
 
 
 def supabase_configured() -> bool:
-    """Whether .env holds Supabase database credentials (without connecting)."""
-    return bool(os.environ.get("SUPABASE_DB_URL") or os.environ.get("SUPABASE_DB_PASSWORD"))
+    """Whether .env names a Supabase project (SUPABASE_URL), without connecting. There is no database password to
+    look for: remote mode signs in through the Supabase CLI (supabase_cli.py)."""
+    return bool(os.environ.get("SUPABASE_URL", "").strip())
+
+
+# ---- Supabase project (remote mode) ---------------------------------------------------------------------------------
+APP_ROLE = "jobhunter_app"  # the least-privilege login (supabase/migrations/20261203020000_app_role.sql)
+LINK_DIR = ROOT / "supabase" / ".temp"  # written by `supabase link`: project-ref, pooler-url
+_REF_RE = re.compile(r"[a-z0-9]{20}")
+# Left over from the password logins; nothing reads them any more (`couchpilot doctor` says so).
+OBSOLETE_SUPABASE_ENV = ("SUPABASE_DB_PASSWORD", "SUPABASE_DB_USER", "SUPABASE_DB_URL")
+
+
+def ref_from_url(url: str) -> str:
+    """The project ref in https://<ref>.supabase.co."""
+    from urllib.parse import urlsplit
+
+    host = urlsplit(url.strip()).hostname or ""
+    ref, _, rest = host.partition(".")
+    if rest != "supabase.co" or not _REF_RE.fullmatch(ref):
+        raise ConfigError(f"SUPABASE_URL in .env does not look like https://<project-ref>.supabase.co: {url!r}")
+    return ref
+
+
+def _linked_ref() -> str | None:
+    path = LINK_DIR / "project-ref"
+    ref = path.read_text(encoding="utf-8").strip() if path.exists() else ""
+    return ref if _REF_RE.fullmatch(ref) else None
+
+
+def supabase_ref() -> str:
+    """The Supabase project remote mode uses: the ref in SUPABASE_URL, else the one `supabase link` saved."""
+    url = os.environ.get("SUPABASE_URL", "").strip()
+    linked = _linked_ref()
+    if url:
+        ref = ref_from_url(url)
+        if linked and linked != ref:
+            raise ConfigError(
+                f"SUPABASE_URL is project {ref}, but `supabase link` points at {linked}. "
+                f"Run `supabase link --project-ref {ref}` (or fix SUPABASE_URL in .env)."
+            )
+        return ref
+    if linked:
+        return linked
+    raise DatabaseNotConfigured(
+        "No Supabase project: add SUPABASE_URL=https://<project-ref>.supabase.co to .env and run "
+        "`supabase login` and `supabase link --project-ref <project-ref>` once. "
+        "To keep state in a local SQLite file instead, set DB_MODE=local."
+    )
+
+
+def pooler_base() -> str | None:
+    """postgresql://postgres.<ref>@<host>:<port>/postgres (no password): `database.pooler_url` in profile.yaml,
+    else the session pooler URL `supabase link` wrote."""
+    profile_file = CONFIG_DIR / "profile.yaml"  # only the pooler URL is needed; the rest of the config may be absent
+    base = ((load_yaml(profile_file) if profile_file.exists() else {}).get("database") or {}).get("pooler_url")
+    pooler_file = LINK_DIR / "pooler-url"
+    if not base and pooler_file.exists():
+        base = pooler_file.read_text(encoding="utf-8")
+    return str(base).strip() if base and str(base).strip() else None
+
+
+def app_db_url(password: str) -> str:
+    """The pooler URL that logs in as jobhunter_app with `password` (a one-hour password from supabase_cli.py)."""
+    from urllib.parse import quote, urlsplit
+
+    ref = supabase_ref()
+    base = pooler_base()
+    if not base:
+        raise DatabaseNotConfigured(
+            f"No Supabase pooler URL: run `supabase link --project-ref {ref}` once (it saves it), or set "
+            "`database.pooler_url` in config/profile.yaml (Supabase > Connect > Session pooler)."
+        )
+    parts = urlsplit(base)
+    user = parts.username or ""
+    if "." in user and user.partition(".")[2] != ref:  # pooler logins are "<role>.<project ref>"
+        raise ConfigError(f"The pooler URL is for project {user.partition('.')[2]}, but SUPABASE_URL is {ref}.")
+    host = parts.hostname or ""
+    netloc = f"{APP_ROLE}.{ref}:{quote(password, safe='')}@{host}" + (f":{parts.port}" if parts.port else "")
+    ca = CONFIG_DIR / "supabase-ca.crt"  # Dashboard > Database > SSL configuration > Download certificate
+    tls = f"sslmode=verify-full&sslrootcert={quote(str(ca))}" if ca.exists() else "sslmode=require"
+    return f"{parts.scheme}://{netloc}{parts.path or '/postgres'}?{tls}"
 
 
 def user_email() -> str | None:
@@ -168,35 +289,9 @@ def load_answers(path: Path = CONFIG_DIR / "answers.yaml") -> tuple[dict[str, An
 
 
 def database_target() -> str | Path:
-    """Where state lives: the local SQLite file (DB_MODE=local) or Supabase Postgres (DB_MODE=remote, the default).
+    """Where state lives: the local SQLite file (DB_MODE=local), or the Supabase project ref (DB_MODE=remote), which
+    the CLI reaches through the Supabase CLI login (supabase_cli.connect_app).
 
     There is deliberately no silent fallback between them: two stores would mean two lists of sent CVs.
     """
-    return db_path() if db_mode() == "local" else remote_db_url()
-
-
-def remote_db_url() -> str:
-    """The Supabase Postgres URL for jobhunter_app, whatever DB_MODE says (used by `db pull` too)."""
-    if url := os.environ.get("SUPABASE_DB_URL"):
-        return url
-    password = os.environ.get("SUPABASE_DB_PASSWORD")
-    profile_file = CONFIG_DIR / "profile.yaml"  # only the pooler URL is needed; the rest of the config may be absent
-    base = ((load_yaml(profile_file) if profile_file.exists() else {}).get("database") or {}).get("pooler_url")
-    pooler_file = ROOT / "supabase" / ".temp" / "pooler-url"  # written by `supabase link`
-    if not base and pooler_file.exists():
-        base = pooler_file.read_text(encoding="utf-8").strip()
-    if password and base:
-        from urllib.parse import quote
-
-        scheme, _, rest = base.partition("://")
-        user, _, host = rest.partition("@")
-        if app_user := os.environ.get("SUPABASE_DB_USER"):  # pooler logins are "<role>.<project ref>"
-            user = f"{app_user}.{user.partition('.')[2]}" if "." in user else app_user
-        ca = CONFIG_DIR / "supabase-ca.crt"  # Dashboard > Database > SSL configuration > Download certificate
-        tls = f"sslmode=verify-full&sslrootcert={quote(str(ca))}" if ca.exists() else "sslmode=require"
-        return f"{scheme}://{user}:{quote(password, safe='')}@{host}?{tls}"
-    raise DatabaseNotConfigured(
-        "Supabase database is not configured. Add SUPABASE_DB_PASSWORD=<database password> to .env "
-        "(Supabase dashboard > Project Settings > Database), or a full SUPABASE_DB_URL. "
-        "To keep state in a local SQLite file instead, set DB_MODE=local."
-    )
+    return db_path() if db_mode() == "local" else supabase_ref()

@@ -31,7 +31,7 @@ export const STATES: Record<JobState, StateMeta> = {
   candidate: { label: "Candidate", short: "Candidate", tone: "neutral", icon: CircleDashed, hint: "Passed filters, waiting for a description" },
   described: { label: "Described", short: "Described", tone: "neutral", icon: FileText, hint: "Has a description, waiting for scoring" },
   scored: { label: "Awaiting you", short: "Scored", tone: "brand", icon: Sparkles, hint: "Scored by Claude, waiting for your approval" },
-  approved: { label: "Approved", short: "Approved", tone: "info", icon: ThumbsUp, hint: "/job-apply may submit it" },
+  approved: { label: "Approved", short: "Approved", tone: "info", icon: ThumbsUp, hint: "/cpilot:apply may submit it" },
   rejected: { label: "Skipped", short: "Skipped", tone: "muted", icon: X, hint: "Hidden from the digest" },
   applied: { label: "Applied", short: "Applied", tone: "good", icon: CircleCheckBig, hint: "CV sent" },
   needs_manual: { label: "Needs manual", short: "Manual", tone: "warning", icon: Hand, hint: "CAPTCHA, account or unusual form: apply by hand" },
@@ -120,6 +120,7 @@ const ATS_PATTERNS: [string, RegExp][] = [
   ["ashby", /ashbyhq\.com$/],
   ["workable", /workable\.com$/],
   ["breezy", /breezy\.hr$/],
+  ["facebook", /(^|\.)(facebook\.com|fb\.com|fb\.me)$/],
 ];
 
 export function host(url: string | null | undefined): string {
@@ -140,6 +141,8 @@ export function detectAts(url: string | null | undefined): string {
 const ROUTE_LABELS: Record<string, string> = { comeet: "Comeet", lever: "Lever", greenhouse: "Greenhouse" };
 
 export function route(job: Pick<Job, "apply_url" | "url" | "apply_type">): string {
+  // A Facebook post with no job page (couchpilot/pipeline.py facebook_job): the user applies.
+  if (job.apply_type === "manual") return job.apply_url?.startsWith("mailto:") ? "By hand · email" : "By hand · Facebook post";
   const ats = detectAts(job.apply_url || job.url);
   if (ROUTE_LABELS[ats]) return `Direct · ${ROUTE_LABELS[ats]}`;
   if (job.apply_type === "easy_apply") return "Easy Apply (manual)";

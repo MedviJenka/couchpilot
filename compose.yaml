@@ -1,5 +1,5 @@
 # Couchpilot web dashboard, DB_MODE=remote.
-#   docker compose up --build -d      ->  http://localhost:8888  (COUCHPILOT_PORT to change)
+#   docker compose up --build -d      ->  http://localhost:8888  (COUCHPILOT_PORT to change; bound to 127.0.0.1 only)
 #
 # The database is the REMOTE Supabase project that couchpilot uses. There is no database service here: the browser
 # reads Supabase directly with the publishable key, signed in as USER_EMAIL, and RLS lets only that account see rows
@@ -22,7 +22,8 @@ services:
         SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
     image: couchpilot-web:latest
     ports:
-      - "${COUCHPILOT_PORT:-8888}:8888"
+      # Loopback only: /couchpilot.json carries USER_EMAIL and must not be reachable from the LAN.
+      - "127.0.0.1:${COUCHPILOT_PORT:-8888}:8888"
     restart: unless-stopped
     read_only: true
     tmpfs:

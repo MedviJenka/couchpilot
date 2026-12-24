@@ -53,6 +53,10 @@ const HINTS: Record<string, { hint?: string; min?: number; max?: number; step?: 
   "limits.apply_per_run": { hint: "Guardrail: 15 at most.", min: 0, max: 15 },
   "limits.max_apps_per_company_30d": { hint: "Guardrail: 2 at most.", min: 0, max: 2 },
   "limits.linkedin_wait_seconds": { hint: "Random wait between LinkedIn pages, [min, max]. At least 8 s.", min: 8 },
+  "limits.facebook_page_views_per_day": { hint: "Facebook pages /cpilot:facebook may open a day. Guardrail: 30 at most.", min: 0, max: 30 },
+  "limits.facebook_group_joins_per_day": { hint: "Facebook groups it may join a day. Guardrail: 3 at most.", min: 0, max: 3 },
+  "sources.facebook.groups": { hint: "Facebook job groups to read: names as Facebook shows them, or {name, url}." },
+  "sources.facebook.join_new_groups": { hint: "Let /cpilot:facebook join more job groups it finds (3 a day at most)." },
   "families.*.priority": { hint: "0–1: how much you want this kind of role.", min: 0, max: 1, step: 0.05 },
   "levels.junior_penalty": { min: 0, max: 1, step: 0.05 },
   "prerank_keywords.*": { min: -1, max: 1, step: 0.01 },
@@ -184,8 +188,9 @@ export default function Config() {
 
   const submit = useCallback(() => {
     if (!draft || !dirty || saving) return;
-    void save(view === "yaml" ? { text: draft.text } : { data: draft.data ?? {} });
-  }, [draft, dirty, saving, save, view]);
+    // Send the representation that was edited: the draft may come from the other view (edited before a file switch).
+    void save(textDirty ? { text: draft.text } : { data: draft.data ?? {} });
+  }, [draft, dirty, saving, save, textDirty]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -200,8 +205,10 @@ export default function Config() {
 
   const switchView = (v: "form" | "yaml") => {
     if (v === view) return;
-    if (dirty) {
-      toast({ title: "Save or revert first", body: `Unsaved ${view === "form" ? "form" : "YAML"} changes in ${file?.file}.`, tone: "warning" });
+    // Every file's draft was edited in the current view; switching would show (and save) stale form data or text.
+    const unsaved = FILES.filter((f) => dirtyOf(f.name));
+    if (unsaved.length) {
+      toast({ title: "Save or revert first", body: `Unsaved ${view === "form" ? "form" : "YAML"} changes in ${unsaved.map((f) => files?.find((x) => x.name === f.name)?.file ?? f.name).join(", ")}.`, tone: "warning" });
       return;
     }
     setView(v);
@@ -246,7 +253,7 @@ export default function Config() {
       <PageHeader
         eyebrow="Config"
         title="Your pipeline settings"
-        subtitle="The config/*.yaml files the CLI and /job:scan read. Saves are validated; comments in the files are kept."
+        subtitle="The config/*.yaml files the CLI and /cpilot:scan read. Saves are validated; comments in the files are kept."
         actions={
           <>
             <Segmented

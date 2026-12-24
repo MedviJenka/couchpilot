@@ -2,13 +2,13 @@
 -- approve / skip / restore decisions. Nobody else can: the anon key and every other signed-in account see zero rows.
 --
 -- Access model
---   * couchpilot.owner holds exactly one email: USER_EMAIL from .env, written by `uv run jobhunter db set-owner`
+--   * couchpilot.owner holds exactly one email: USER_EMAIL from .env, written by `uv run couchpilot db set-owner`
 --     (through couchpilot.set_owner, the only couchpilot function jobhunter_app may call). No email is stored in git.
 --   * The owner is the Supabase Auth user whose confirmed email equals that email (couchpilot.is_owner()).
 --   * Reads: SELECT on the four job tables, filtered by RLS to the owner.
 --   * Writes: none directly. The only write path is public.couchpilot_decide(), which allows exactly the transitions
---     `jobhunter approve` / `jobhunter reject` allow, with the same per-company and already-sent checks
---     (jobhunter/decisions.py holds the same rules for DB_MODE=local). It can never mark anything applied:
+--     `couchpilot approve` / `couchpilot reject` allow, with the same per-company and already-sent checks
+--     (couchpilot/decisions.py holds the same rules for DB_MODE=local). It can never mark anything applied:
 --     submitting stays with /job-apply (CLAUDE.md guardrails 2 and 8).
 --   * Realtime: public.events (the pipeline's change log) is published so the dashboard updates live.
 -- Rollback: supabase/sql/couchpilot_rollback.sql.
@@ -16,7 +16,7 @@
 CREATE SCHEMA IF NOT EXISTS couchpilot;            -- not in the Data API's exposed schemas
 REVOKE ALL ON SCHEMA couchpilot FROM PUBLIC, anon;
 GRANT USAGE ON SCHEMA couchpilot TO authenticated; -- RLS policies run couchpilot.is_owner() as the caller
-GRANT USAGE ON SCHEMA couchpilot TO jobhunter_app; -- `jobhunter db set-owner` / `db status`
+GRANT USAGE ON SCHEMA couchpilot TO jobhunter_app; -- `couchpilot db set-owner` / `db status`
 
 CREATE TABLE IF NOT EXISTS couchpilot.owner (
     singleton  BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),   -- at most one row
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS couchpilot.owner (
 ALTER TABLE couchpilot.owner ENABLE ROW LEVEL SECURITY;  -- no policies: only the functions below touch it
 REVOKE ALL ON couchpilot.owner FROM PUBLIC, anon, authenticated, jobhunter_app;
 
--- ISO-8601 UTC text in the exact shape jobhunter.db.now() writes ("2026-12-08T13:05:09+00:00").
+-- ISO-8601 UTC text in the exact shape couchpilot.db.now() writes ("2026-12-08T13:05:09+00:00").
 CREATE OR REPLACE FUNCTION couchpilot.iso_ts(t TIMESTAMPTZ)
 RETURNS TEXT LANGUAGE sql STABLE SET search_path = ''
 AS $$ SELECT to_char(t AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') || '+00:00' $$;
@@ -38,7 +38,7 @@ AS $$ SELECT o.email FROM couchpilot.owner o $$;
 REVOKE ALL ON FUNCTION couchpilot.owner_email() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION couchpilot.owner_email() TO jobhunter_app;
 
--- Sets (or replaces) the one owner; returns the previous owner, if any. Called by `jobhunter db set-owner`.
+-- Sets (or replaces) the one owner; returns the previous owner, if any. Called by `couchpilot db set-owner`.
 -- jobhunter_app can already read and write every job row, so letting it choose who views them adds no data access.
 CREATE OR REPLACE FUNCTION couchpilot.set_owner(p_email TEXT)
 RETURNS TEXT LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
@@ -86,7 +86,7 @@ CREATE POLICY couchpilot_owner_read ON public.applications FOR SELECT TO authent
 CREATE POLICY couchpilot_owner_read ON public.events FOR SELECT TO authenticated USING ((SELECT couchpilot.is_owner()));
 
 -- ---- who am I ------------------------------------------------------------------------------------------------------
--- owner_set lets the page tell "nobody is the owner yet" (run `jobhunter db set-owner`) from "you are not the owner".
+-- owner_set lets the page tell "nobody is the owner yet" (run `couchpilot db set-owner`) from "you are not the owner".
 -- The owner's address itself is never returned to other accounts.
 CREATE OR REPLACE FUNCTION public.couchpilot_whoami()
 RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
@@ -102,10 +102,10 @@ REVOKE ALL ON FUNCTION public.couchpilot_whoami() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.couchpilot_whoami() TO authenticated;
 
 -- ---- decisions -----------------------------------------------------------------------------------------------------
--- approve : scored | rejected | failed | needs_input | needs_manual  -> approved   (same set as `jobhunter approve`)
+-- approve : scored | rejected | failed | needs_input | needs_manual  -> approved   (same set as `couchpilot approve`)
 -- reject  : any open or attention state                             -> rejected   (never an applied/closed job)
 -- restore : approved | rejected (scored, nothing sent)              -> scored     (back into the digest; undo)
--- Excluded companies are never scored (scoring.validate_score), and `jobhunter queue --state approved` re-checks
+-- Excluded companies are never scored (scoring.validate_score), and `couchpilot queue --state approved` re-checks
 -- exclusions, the company cap and fuzzy already-sent matches before /job-apply sees anything, so the YAML-only rules
 -- stay enforced at submit time.
 CREATE OR REPLACE FUNCTION public.couchpilot_decide(p_job_id BIGINT, p_decision TEXT)

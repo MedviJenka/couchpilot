@@ -10,7 +10,9 @@ from couchpilot.models import DescriptionIn, RawJob, State
 from couchpilot.pipeline import DiscoverReport, ingest_descriptions, upsert
 from couchpilot.scoring import write_scores
 
-ENV = ("DB_MODE", "COUCHPILOT_DB", "JOBHUNTER_DB", "SUPABASE_DB_URL", "SUPABASE_DB_PASSWORD", "USER_EMAIL")
+ENV = ("DB_MODE", "COUCHPILOT_DB", "JOBHUNTER_DB", "SUPABASE_DB_URL", "SUPABASE_DB_PASSWORD", "SUPABASE_URL", "USER_EMAIL")
+REF = "t3st5ref0fixture0001"
+PROJECT = f"https://{REF}.supabase.co"
 
 
 @pytest.fixture(autouse=True)
@@ -47,9 +49,10 @@ def mark_sent(conn, job_id: int) -> None:
 @pytest.mark.parametrize(
     ("env", "mode"),
     [
-        ({}, "local"),  # a new install: no Supabase credentials anywhere
-        ({"SUPABASE_DB_PASSWORD": "x"}, "remote"),  # credentials and no DB_MODE: remote, as before
-        ({"SUPABASE_DB_PASSWORD": "x", "DB_MODE": "local"}, "local"),
+        ({}, "local"),  # a new install: no Supabase project anywhere
+        ({"SUPABASE_URL": PROJECT}, "remote"),  # a project and no DB_MODE: remote, as before
+        ({"SUPABASE_URL": PROJECT, "DB_MODE": "local"}, "local"),
+        ({"SUPABASE_DB_PASSWORD": "x"}, "local"),  # an old password line alone no longer means remote
         ({"DB_MODE": "local"}, "local"),
         ({"DB_MODE": " Remote "}, "remote"),
         ({"DB_MODE": "sqlite"}, "local"),
@@ -77,15 +80,17 @@ def test_local_target_is_the_sqlite_path(monkeypatch, tmp_path):
     assert config.database_target() == tmp_path / "x.db"
 
 
-def test_remote_without_credentials_never_falls_back_to_sqlite(monkeypatch):
+def test_remote_without_a_project_never_falls_back_to_sqlite(monkeypatch):
     monkeypatch.setenv("DB_MODE", "remote")
+    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://u:p@h:5432/db")  # an old password URL is not a way in
     with pytest.raises(config.DatabaseNotConfigured, match="DB_MODE=local"):
         config.database_target()
 
 
-def test_remote_url_from_env(monkeypatch):
-    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://u:p@h:5432/db")
-    assert config.database_target() == "postgresql://u:p@h:5432/db"
+def test_remote_target_is_the_project_ref(monkeypatch):
+    monkeypatch.setenv("DB_MODE", "remote")
+    monkeypatch.setenv("SUPABASE_URL", PROJECT + "/")
+    assert config.database_target() == REF
 
 
 # ---- USER_EMAIL ---------------------------------------------------------------------------------------------------
@@ -119,7 +124,7 @@ def test_local_mode_refuses_a_file_never_copied_from_supabase(monkeypatch, tmp_p
     monkeypatch.setenv("DB_MODE", "local")
     assert sync.local_store_problem(path) is None  # no Supabase in .env: a local-only setup is fine
 
-    monkeypatch.setenv("SUPABASE_DB_PASSWORD", "x")
+    monkeypatch.setenv("SUPABASE_URL", PROJECT)
     assert "never copied from Supabase" in sync.local_store_problem(path)
     db.connect(path).close()  # an empty or old file does not count either
     assert "db pull" in sync.local_store_problem(path)

@@ -29,14 +29,14 @@ import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
+from .config import CV_SUFFIXES, GUARDRAIL_CAPS, MIN_LINKEDIN_WAIT_SECONDS
+
 FILES = ("profile", "roles", "exclusions", "answers")
 MAX_BYTES = 256 * 1024
 
-# Guardrail caps (CLAUDE.md, "Pace and caps"): a config edit may lower these, never raise them.
-CAPS = {"linkedin_page_views_per_run": 40, "apply_per_run": 15, "max_apps_per_company_30d": 2}
-MIN_WAIT_SECONDS = 8
-
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# Job-board URLs may hold "@" (e.g. user@host auth parts); strip them before looking for an email, but only them.
+URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 
 
 class ConfigInputError(ValueError):
@@ -134,10 +134,24 @@ def _map(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _cv_ok(rel: Any) -> bool:
+    if not isinstance(rel, str):
+        return False
+    parts = rel.replace("\\", "/").split("/")
+    return (
+        len(parts) >= 2 and parts[0] == "cvs" and ".." not in parts and all(parts)
+        and rel.lower().endswith(CV_SUFFIXES) and ":" not in rel
+    )
+
+
 def _check_profile(d: dict, problems: list[str]) -> None:
     cvs = d.get("cvs")
     if not isinstance(cvs, dict) or not cvs:
         problems.append("cvs needs at least one CV, e.g. general: cvs/cv.pdf")
+        cvs = {}
+    for variant, rel in cvs.items():
+        if not _cv_ok(rel):
+            problems.append(f"cvs.{variant} must be a .pdf or .docx path inside cvs/, e.g. cvs/cv.pdf")
     scoring = _map(d.get("scoring"))
     _num(problems, scoring.get("digest_min"), "scoring.digest_min", 0, 100)
     _num(problems, scoring.get("strong_min"), "scoring.strong_min", 0, 100)
@@ -148,9 +162,9 @@ def _check_profile(d: dict, problems: list[str]) -> None:
     if "enabled" in auto and not isinstance(auto["enabled"], bool):
         problems.append("auto_apply.enabled must be true or false")
     _num(problems, auto.get("min_fit"), "auto_apply.min_fit", 0, 100)
-    _num(problems, auto.get("max_per_day"), "auto_apply.max_per_day", 0, CAPS["apply_per_run"])
+    _num(problems, auto.get("max_per_day"), "auto_apply.max_per_day", 0, GUARDRAIL_CAPS["apply_per_run"])
     limits = _map(d.get("limits"))
-    for key, cap in CAPS.items():
+    for key, cap in GUARDRAIL_CAPS.items():
         _num(problems, limits.get(key), f"limits.{key}", 0, cap)
     for key in ("score_batch_per_run", "dedup_days", "close_after_unseen_days"):
         _num(problems, limits.get(key), f"limits.{key}", 0)
@@ -158,8 +172,10 @@ def _check_profile(d: dict, problems: list[str]) -> None:
     if wait is not None:
         if not (isinstance(wait, list) and len(wait) == 2 and all(isinstance(w, int | float) and not isinstance(w, bool) for w in wait)):
             problems.append("limits.linkedin_wait_seconds must be [min, max] in seconds")
-        elif wait[0] < MIN_WAIT_SECONDS or wait[1] < wait[0]:
-            problems.append(f"limits.linkedin_wait_seconds must start at {MIN_WAIT_SECONDS} or more, with max >= min")
+        elif wait[0] < MIN_LINKEDIN_WAIT_SECONDS or wait[1] < wait[0]:
+            problems.append(
+                f"limits.linkedin_wait_seconds must start at {MIN_LINKEDIN_WAIT_SECONDS} or more, with max >= min"
+            )
     location = _map(d.get("location"))
     for i, p in enumerate(location.get("local_patterns") or []):
         _regex(problems, p, f"location.local_patterns[{i}]")
@@ -230,7 +246,7 @@ def validate(config_dir: Path, name: str, text: str) -> dict[str, Any]:
         raise ConfigInputError(["The file must be a mapping (key: value lines) at the top level"])
     problems: list[str] = []
     for where, s in _strings(data):
-        if "://" not in s and EMAIL_RE.search(s):
+        if EMAIL_RE.search(URL_RE.sub(" ", s)):
             problems.append(f"{where or 'a key'} holds an email address; the only email is USER_EMAIL in .env")
     if name == "profile":
         _check_profile(data, problems)
